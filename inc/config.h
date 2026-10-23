@@ -184,6 +184,7 @@ struct packed ff_cfg {
     uint16_t selector_display_order;
     uint8_t selector_display_order_wide;
     bool_t display_scroll_by_pixel;
+    bool_t show_dir_slash;
 #if TARGET == TARGET_multi
     bool_t apple2_fw307_wiring_support;
 #endif
