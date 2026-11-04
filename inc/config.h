@@ -186,6 +186,7 @@ struct packed ff_cfg {
     bool_t display_scroll_by_pixel;
     bool_t show_dir_slash;
     bool_t display_error_wide;
+    bool_t show_slot_count;
 #if TARGET == TARGET_multi
     bool_t apple2_fw307_wiring_support;
 #endif
