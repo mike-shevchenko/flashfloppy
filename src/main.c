@@ -1077,6 +1077,12 @@ static void read_ff_cfg(void)
             break;
         }
 
+#if TARGET == TARGET_multi
+        case FFCFG_apple2_fw307_wiring_support:
+            ff_cfg.apple2_fw307_wiring_support = yes;
+            break;
+#endif
+
         case FFCFG_host: {
             const static uint8_t v[] = {
                 HOST_acorn, HOST_akai, HOST_casio, HOST_dec, HOST_ensoniq,
@@ -1408,7 +1414,9 @@ static void process_ff_cfg_opts(const struct ff_cfg *old)
 {
 #if TARGET == TARGET_multi
     /* The host protocol, its pins and interrupts are selected at boot. */
-    if (ff_cfg.interface != old->interface)
+    if ((ff_cfg.interface != old->interface)
+        || (ff_cfg.apple2_fw307_wiring_support
+            != old->apple2_fw307_wiring_support))
         system_reset();
 #endif
 
