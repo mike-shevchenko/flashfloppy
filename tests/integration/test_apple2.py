@@ -21,7 +21,7 @@ class Steps(fr.Case, unittest.TestCase):
             cmds.append("wait 3000 %s %s" % (kind, shown))
         r = fr.run(
             "ffemu-apple2", cmds, settings=["display = " + display],
-            files=DSK)
+            flash=["show-tracks-short = no"], files=DSK)
         self.assertWaits(r, 1 + len(steps))
 
     def test_led(self):

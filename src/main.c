@@ -1840,7 +1840,8 @@ static void read_ff_cfg(void)
 
         case FFCFG_oled_font:
             ff_cfg.oled_font =
-                !strcmp(opts.arg, "6x16") ? FONT_6x16
+                !strcmp(opts.arg, "auto") ? FONT_auto
+                : !strcmp(opts.arg, "6x16") ? FONT_6x16
                 : !strcmp(opts.arg, "7x8") ? FONT_7x8
                 : !strcmp(opts.arg, "8x8") ? FONT_8x8
                 : FONT_8x16;

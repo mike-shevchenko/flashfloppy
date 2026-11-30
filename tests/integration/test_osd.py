@@ -15,10 +15,14 @@ class Osd(fr.Case, unittest.TestCase):
     def osd(self, display, settings=(), flash=()):
         """The header and the rows of the script's "osd" once the image is
         in."""
+        legacy = ["show-tracks-short = no",
+                  "show-slot-count = no",
+                  "show-dir-slash = no", "oled-font = 6x16",
+                  "display-order = N,S"]
         r = fr.run(
             "ffemu", ["wait 10000 log Name: 'A'", "sleep 1000", "osd", "log"],
-            settings=["display = " + display] + list(settings), flash=flash,
-            files=PC)
+            settings=["display = " + display] + list(settings),
+            flash=legacy + list(flash), files=PC)
         self.assertWaits(r, 1)
         header = [line for line in r.lines if line.startswith("osd: ")]
         rows = [

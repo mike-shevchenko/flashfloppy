@@ -2831,15 +2831,19 @@ static void draw_emul_dialog(void)
  * as for the rows dialog. */
 static uint8_t order_cfg[256];
 static unsigned int order_taken, order_room;
-static bool order_oled;
+static bool order_oled, order_tall, order_small;
 static int order_file;
 static char order_file_value[64];
 
-/* display-order's default for an OLED if @oled, else for an LCD, of 4 rows
- * if @tall, else of 2. */
-static const char *default_order(bool oled, bool tall)
+/* display-order's default for an OLED of 64 pixels if @tall, else 32, with a
+ * small font if @small; or for an LCD of 4 rows if @tall, else 2. */
+static const char *default_order(bool oled, bool tall, bool small)
 {
-    return !tall ? "N,S" : oled ? "D,Nd,S" : "D,N,S,I";
+    if (!oled)
+        return tall ? "D,N,S,I" : "N,S";
+    if (small)
+        return tall ? "Dw,Nw,Sd,Iw" : "Zw,Nw";
+    return tall ? "D,Nw,S" : "N,S";
 }
 
 static void draw_order_dialog(void)
@@ -2863,7 +2867,7 @@ static void draw_order_dialog(void)
                  "rows blank with this.", order_room,
                  order_room - order_taken);
     snprintf(line[2], sizeof(line[2]), "Reset it to default (%s here)?",
-             default_order(order_oled, order_room == 4));
+             default_order(order_oled, order_tall, order_small));
     if (order_file == ROWS_FILE_writable)
         snprintf(line[nr++], sizeof(line[0]), "FF.CFG on the drive sets %s "
                  "too: it is changed as well.", order_file_value);
@@ -3307,11 +3311,16 @@ static void drop_sequence(wint_t c)
 static void restart_display(void)
 {
     uint8_t cfg[256];
+    unsigned int height;
 
     emu_flash_get(order_cfg);
     order_oled = DISP_IS_OLED(config.display);
+    height = order_oled ? DISP_HEIGHT(config.display) : 0;
+    order_tall = order_oled ? (height == 64)
+        : (DISP_LCD_ROWS(config.display) == 4);
+    order_small = order_oled && emu_flash_small_font(order_cfg, height);
     if (DISP_IS_LED(config.display)
-        || emu_flash_order_fits(order_cfg, order_oled, &order_taken,
+        || emu_flash_order_fits(order_cfg, order_oled, height, &order_taken,
                                 &order_room))
         leave(KEY_ACT_reset);
     /* FF.CFG on the drive would set it again on the next boot. */
@@ -4517,8 +4526,8 @@ static void draw_write_dialog(void)
  * defaults: display-type for it where the default does not suit it, the
  * extension of an image where it tells it from another, the track in short,
  * the slot count, folders followed by a slash, and on an OLED names scrolling
- * by pixel, a display-order with the name double width, and an error screen's
- * double rows too. None for an LED display. */
+ * by pixel, automatic font and display-order, and a double-width error screen.
+ * None for an LED display. */
 static void recommend(void *cfg, int d)
 {
     static const char * const opts[] = {
@@ -4540,8 +4549,8 @@ static void recommend(void *cfg, int d)
     if (DISP_IS_OLED(d)) {
         emu_flash_set_option(cfg, "display-scroll-by-pixel", "yes");
         emu_flash_set_option(cfg, "display-error-wide", "yes");
-        emu_flash_set_option(cfg, "display-order",
-                             (DISP_HEIGHT(d) == 64) ? "D,Nw,S" : "Cw");
+        emu_flash_set_option(cfg, "oled-font", "auto");
+        emu_flash_set_option(cfg, "display-order", "default");
     }
 }
 
@@ -5099,6 +5108,8 @@ static const struct {
     { "display-type", "inverse",
       "Options for OLED displays: invert the image, printing "
       "black-on-bright" },
+    { "oled-font", "auto",
+      "Chooses 7x8 on 128x32 and 6x16 on 128x64" },
     { "oled-font", "6x16",
       "Makes 21 columns; with \"narrower\" suffix to \"display-type\" it "
       "fits the smallest case cutout" },
@@ -5189,7 +5200,8 @@ static const char *fd_default_display_order(void)
 {
     const struct fview *r = fd_find(FV_radio, "display-type");
     const char *t = r ? fd_radio_value(r) : "auto";
-    bool oled, tall;
+    char font[16];
+    bool oled, tall, small;
 
     if (!strcmp(t, "auto")) {
         if (DISP_IS_LED(fitted_display))
@@ -5201,7 +5213,10 @@ static const char *fd_default_display_order(void)
         oled = !strncmp(t, "oled-", 5);
         tall = !strcmp(t, "oled-128x64") || !strcmp(t, "lcd-20x04");
     }
-    return default_order(oled, tall);
+    fd_value("oled-font", font, sizeof(font));
+    small = oled && (!strcmp(font, "7x8") || !strcmp(font, "8x8")
+        || (!strcmp(font, "auto") && !tall));
+    return default_order(oled, tall, small);
 }
 
 /* The help of the buttons. */

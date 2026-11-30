@@ -23,7 +23,9 @@ class WriteMarks(fr.Case, unittest.TestCase):
             "wait 3000 %s %s" % (kind, marked),
             "key write",
             "wait 3000 %s %s" % (kind, unmarked)],
-            settings=["display = " + display], files=files)
+            settings=["display = " + display],
+            flash=["show-tracks-short = no",
+                   "show-slot-count = no"], files=files)
         self.assertWaits(r, 3)
 
     def test_shugart_lcd(self):

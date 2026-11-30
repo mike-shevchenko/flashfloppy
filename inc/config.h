@@ -47,6 +47,7 @@ struct packed ff_cfg {
 #define DISPON_sel 2
     uint8_t display_on_activity;
     uint16_t display_scroll_rate;
+#define FONT_auto 0
 #define FONT_6x16 7
 #define FONT_8x16 8
 #define FONT_7x8 9

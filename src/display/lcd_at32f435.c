@@ -435,7 +435,9 @@ bool_t lcd_init(void)
         if (is_oled_display) {
             oled_height = (ff_cfg.display_type & DISPLAY_oled_64) ? 64 : 32;
 #if defined(font_extra) && !defined(OLED_FONT_ASCII_ONLY)
-            oled_font = ff_cfg.oled_font;
+            oled_font = (ff_cfg.oled_font == FONT_auto)
+                ? (oled_height == 32) ? FONT_7x8 : FONT_6x16
+                : ff_cfg.oled_font;
 #else
             oled_font = FONT_6x16;
 #endif

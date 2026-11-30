@@ -98,13 +98,21 @@ class Case(fr.Case):
 
     def rows(self, name, commands, display, flash=(), files=PC):
         """The rows of the display, through FF OSD for an OLED, once the image
-        is in and @commands have run."""
+        is in and @commands have run. Unrelated tests select the old options
+        explicitly; RecommendedDefaults tests the factory defaults."""
+        legacy = ["show-filename-ext = no", "show-tracks-short = no",
+                  "show-slot-count = no",
+                  "show-dir-slash = no", "display-scroll-by-pixel = no",
+                  "display-error-wide = no"]
+        if display.startswith("ssd1306"):
+            legacy += ["oled-font = 6x16", "display-order = "
+                       + ("D,Nd,S" if display.endswith("64") else "N,S")]
         r = fr.run(
             name, ["wait 10000 log Name:"] + list(commands)
             + ["sleep 500", "dump", "osd"],
             settings=["display = " + display]
             + ["lcd-rom = cyr"] * display.startswith("hd44780"),
-            flash=flash, files=files)
+            flash=legacy + list(flash), files=files)
         self.assertWaits(r, 1)
         lcd = display.startswith("hd44780")
         out = r.stdout.split("\nosd: ")
@@ -129,13 +137,13 @@ class ThreeDigits(Case, unittest.TestCase):
 
 
 class SlotNumbers(Case, unittest.TestCase):
-    """The denominator is the highest slot index by default, or the potential
-    slot count with show-slot-count. Fields too wide for their
-    three display cells show `???`."""
+    """The denominator is the highest slot index with the option off, or the
+    potential slot count with show-slot-count. Fields too wide
+    for their three display cells show `???`."""
 
     COUNT = ["show-slot-count = yes"]
 
-    def test_max_by_default(self):
+    def test_max(self):
         rows, r = self.rows(
             "ffemu", [], "hd44780-16x2", files=slot_files(13, 12))
         self.assertEqual(rows[1], "012/012  T:00.0 ", r.report())
@@ -227,15 +235,15 @@ class TracksShort(Case, unittest.TestCase):
             flash=self.SHORT + ["write-protect = yes"])
         self.assertEqual(rows[1], "000/000     0*00", r.report())
 
-    def test_long_by_default(self):
+    def test_long(self):
         rows, r = self.rows("ffemu", steps(3), "hd44780-16x2")
         self.assertEqual(rows[1], "000/000  T:03.0 ", r.report())
 
 
 class Apple2(Case, unittest.TestCase):
-    """The apple2 firmware uses the long track layout by default and the short
-    one with show-tracks-short. An LCD and FF OSD show the four phase bits as
-    one uppercase hex digit; an OLED shows the phase spinner."""
+    """The apple2 firmware uses the long track layout with show-tracks-short
+    off and the short one with it on. An LCD and FF OSD show the four phase
+    bits as one uppercase hex digit; an OLED shows the phase spinner."""
 
     def test_lcd_16_columns(self):
         rows, r = self.rows(
@@ -290,7 +298,7 @@ class Apple2(Case, unittest.TestCase):
             + ["sleep 500", "dump"],
             settings=["display = ssd1306-128x64"],
             flash=["display-type = oled-128x64", "display-order = " + order,
-                   "oled-font = " + font],
+                   "oled-font = " + font, "show-tracks-short = no"],
             files=DSK)
         self.assertWaits(r, 1)
         return [line for line in r.lines if line and set(line) <= set(".#")]
@@ -463,7 +471,9 @@ class SelectorOrder(Case, unittest.TestCase):
             "ffemu", SELECTOR + ["sleep 500", "dump", "key select",
                                  "wait 10000 log Name:", "sleep 500", "dump"],
             settings=["display = " + display],
-            flash=SELECTOR_FLASH + list(flash),
+            flash=["show-tracks-short = no",
+                   "show-slot-count = no",
+                   "show-dir-slash = no"] + SELECTOR_FLASH + list(flash),
             files={"GAMES/A.IMG": bytes(737280), "B.IMG": bytes(737280)})
         self.assertWaits(r, 1)
         rows = [line[1:-1] for line in r.lines
@@ -493,7 +503,8 @@ class SelectorOrder(Case, unittest.TestCase):
             "ffemu", SELECTOR + ["sleep 500", "dump"],
             settings=["display = ssd1306-128x32"],
             flash=SELECTOR_FLASH + ["display-type = oled-128x32",
-                                    "selector-display-order = Nw,S"],
+                                    "selector-display-order = Nw,S",
+                                    "oled-font = 6x16"],
             files={"GAMES/A.IMG": bytes(737280), "B.IMG": bytes(737280)})
         self.assertWaits(r, 0)
         pixels = [line for line in r.lines if line and set(line) <= set(".#")]
@@ -514,11 +525,16 @@ class DoubleWidth(Case, unittest.TestCase):
         """The pixels of a 128x64 OLED, with display-order @order, once the
         image is in, if @mounted, and @commands have run."""
         wait = ["wait 10000 log Name:"] if mounted else []
+        legacy = ["show-filename-ext = no", "show-tracks-short = no",
+                  "show-slot-count = no",
+                  "show-dir-slash = no", "display-scroll-by-pixel = no",
+                  "display-error-wide = no"]
         r = fr.run(
             name, wait + list(commands) + ["sleep 500", "dump"],
             settings=["display = ssd1306-128x64"],
-            flash=["display-type = oled-128x64", "display-order = " + order,
-                   "oled-font = " + font] + list(flash),
+            flash=legacy + ["display-type = oled-128x64",
+                            "display-order = " + order,
+                            "oled-font = " + font] + list(flash),
             files=files)
         self.assertWaits(r, len(wait))
         return [line for line in r.lines if line and set(line) <= set(".#")]
@@ -650,7 +666,7 @@ class DoubleWidth(Case, unittest.TestCase):
             "ffemu", ["wait 10000 log Name:", "sleep 2100", "dump", "osd"],
             settings=["display = ssd1306-128x64"],
             flash=["display-type = oled-128x64", "display-order = 0w,1",
-                   "osd-display-order = 0,1"],
+                   "osd-display-order = 0,1", "display-scroll-by-pixel = no"],
             files={"ABCDEFGHIJKLMNOP.IMG": bytes(737280)})
         self.assertWaits(r, 1)
         pixels = [line for line in r.lines if line and set(line) <= set(".#")]
@@ -706,7 +722,9 @@ class DoubleWidth(Case, unittest.TestCase):
         """From FF.CFG, which the firmware puts in flash and resets: a reset
         ends a wait, so it is slept through. ffemu gives the rows by their
         letters."""
-        files = dict(PC, **{"FF.CFG": "display-order = 1w,0\n"})
+        files = dict(PC, **{"FF.CFG":
+            "display-order = 1w,0\nshow-tracks-short = no\n"
+            "oled-font = 6x16\n"})
         r = fr.run(
             "ffemu", ["sleep 6000", "wait 10000 log Name:", "sleep 500",
                       "dump", "flash"],
@@ -866,7 +884,8 @@ class FolderScroll(fr.Case, unittest.TestCase):
             + ["sleep 200", "dump", "osd"] * 25,
             settings=["display = ssd1306-128x64"],
             flash=["display-type = oled-128x64", "display-order = 3w,0",
-                   "osd-display-order = 3,0"],
+                   "osd-display-order = 3,0", "show-dir-slash = no",
+                   "display-scroll-by-pixel = no"],
             files={"ABCDEFGHIJKL/A.IMG": bytes(737280)})
         self.assertWaits(r, 1)
         pixels = [line for line in r.lines if line and set(line) <= set(".#")]
@@ -890,7 +909,8 @@ class SmallFonts(fr.Case, unittest.TestCase):
             + ["sleep 100", "dump"],
             settings=["display = ssd1306-128x%d" % size],
             flash=["display-type = oled-128x%d" % size,
-                   "display-order = " + order, "oled-font = " + font],
+                   "display-order = " + order, "oled-font = " + font,
+                   "show-tracks-short = no"],
             files=PC)
         pixels = [line for line in r.lines if line and set(line) <= set(".#")]
         return [oled_text(pixels, top, font,
@@ -929,7 +949,8 @@ class SmallFonts(fr.Case, unittest.TestCase):
                     "ffemu", ["wait 10000 log Name:", "sleep 100", "dump"],
                     settings=["display = ssd1306-128x64"],
                     flash=["display-type = oled-128x64",
-                           "display-order = Nw,S", "oled-font = " + font],
+                           "display-order = Nw,S", "oled-font = " + font,
+                           "show-tracks-short = no"],
                     files=PC)
                 pixels = [line for line in r.lines
                           if line and set(line) <= set(".#")]
@@ -1030,9 +1051,10 @@ class PixelScroll(fr.Case, unittest.TestCase):
         self.check_speed(shifts, 8)
 
     def test_by_character(self):
-        """By default, a character at a time, at the same speed."""
+        """With the option off, a character at a time, at the same speed."""
         name = "ABCDEFGHIJKLMNOPQRSTUVW"
-        frames, r = self.frames("0,1", "6x16", name, flash=())
+        frames, r = self.frames(
+            "0,1", "6x16", name, flash=("display-scroll-by-pixel = no",))
         shifts = self.shifts(frames, glyph_columns("6x16", name), 1, 126)
         self.assertNotIn(None, shifts, r.report())
         self.assertEqual(sorted(set(shifts)), [0, 6, 12], shifts)
@@ -1106,7 +1128,8 @@ class DirSlash(Case, unittest.TestCase):
         self.assertWaits(r, 2)
 
     def test_brackets(self):
-        self.check(["[GAMES]", "[..]"])
+        self.check(["[GAMES]", "[..]"],
+                   ff_cfg="show-dir-slash = no\n")
 
     def test_slash(self):
         self.check(["/GAMES", "/.."],
@@ -1166,10 +1189,18 @@ class Errors(fr.Case, unittest.TestCase):
     def run_error(self, files, display, flash=(), wait="log **Error",
                   after=()):
         """The run, once the error is shown and @after has run."""
+        legacy = ["show-filename-ext = no", "show-tracks-short = no",
+                  "show-slot-count = no",
+                  "show-dir-slash = no", "display-scroll-by-pixel = no",
+                  "display-error-wide = no"]
+        if display.startswith("ssd1306"):
+            legacy += ["oled-font = 6x16", "display-order = "
+                       + ("D,Nd,S" if display.endswith("64") else "N,S")]
         r = fr.run(
             "ffemu", ["wait 10000 " + wait, "sleep 500", "dump", "osd"]
             + list(after),
-            settings=["display = " + display], flash=flash, files=files)
+            settings=["display = " + display],
+            flash=legacy + list(flash), files=files)
         self.assertWaits(r, 1)
         return r
 
@@ -1217,7 +1248,9 @@ class Errors(fr.Case, unittest.TestCase):
             "ffemu", ["wait 10000 " + wait]
             + ["sleep 250", "dump", "osd"] * 28,
             settings=["display = ssd1306-128x32"],
-            flash=["display-type = oled-128x32"] + list(flash), files=files)
+            flash=["display-type = oled-128x32", "oled-font = 6x16",
+                   "display-scroll-by-pixel = no",
+                   "display-error-wide = no"] + list(flash), files=files)
         self.assertWaits(r, 1)
         pixels = [line for line in r.lines if line and set(line) <= set(".#")]
         return [oled_text(pixels[i:i+32], 0, "6x16", wide=wide)
@@ -1304,7 +1337,8 @@ class Errors(fr.Case, unittest.TestCase):
             "ffemu", ["wait 10000 log **Error"]
             + ["sleep 250", "dump", "osd"] * 20,
             settings=["display = ssd1306-128x32"],
-            flash=["display-type = oled-128x32", "display-error-wide = yes"],
+            flash=["display-type = oled-128x32", "display-error-wide = yes",
+                   "oled-font = 6x16"],
             files=self.NONE)
         self.assertWaits(r, 1)
         pixels = [line for line in r.lines if line and set(line) <= set(".#")]
@@ -1341,6 +1375,52 @@ def rom_cells(codes, rom="cyr"):
         for i, u in enumerate(re.findall(r"0x([0-9a-f]{4})", m.group(2))):
             uni[int(m.group(1), 16) + i] = int(u, 16)
     return "".join(chr(uni.get(c, 0) or 0x25a1) for c in codes)
+
+
+class RecommendedDefaults(Case, unittest.TestCase):
+    """The recommended options and each OLED's automatic font and row layout."""
+
+    OPTIONS = ["show-filename-ext = auto", "show-tracks-short = yes",
+               "show-slot-count = yes",
+               "show-dir-slash = yes", "display-scroll-by-pixel = yes",
+               "display-error-wide = yes"]
+
+    def test_oled(self):
+        for size, orders in ((32, (("6x16", "N,S"), ("8x16", "N,S"),
+                                  ("7x8", "Zw,Nw"), ("8x8", "Zw,Nw"))),
+                             (64, (("6x16", "D,Nw,S"), ("8x16", "D,Nw,S"),
+                                  ("7x8", "Dw,Nw,Sd,Iw"),
+                                  ("8x8", "Dw,Nw,Sd,Iw")))):
+            for font, order in orders:
+                with self.subTest(size=size, font=font):
+                    selected = ("auto" if font == ("7x8" if size == 32
+                                                   else "6x16") else font)
+                    commands = ["wait 10000 log Name:"] + steps(3) + [
+                        "sleep 500", "dump", "flash"]
+                    automatic = fr.run(
+                        "ffemu", commands,
+                        settings=["display = ssd1306-128x%d" % size],
+                        flash=["display-type = oled-128x%d" % size,
+                               "oled-font = " + selected], files=PC)
+                    explicit = fr.run(
+                        "ffemu", commands,
+                        settings=["display = ssd1306-128x%d" % size],
+                        flash=["display-type = oled-128x%d" % size,
+                               "oled-font = " + font,
+                               "display-order = " + order] + self.OPTIONS,
+                        files=PC)
+                    self.assertWaits(automatic, 1)
+                    self.assertWaits(explicit, 1)
+                    self.assertEqual(automatic.flash().get("oled-font"), selected,
+                                     automatic.report())
+                    self.assertEqual(automatic.flash().get("display-order"),
+                                     "default", automatic.report())
+                    auto_pixels = [line for line in automatic.lines
+                                   if line and set(line) <= set(".#")]
+                    explicit_pixels = [line for line in explicit.lines
+                                       if line and set(line) <= set(".#")]
+                    self.assertEqual(auto_pixels, explicit_pixels,
+                                     automatic.report() + explicit.report())
 
 
 # The Main Menu, entered with no drive mounted, and its item Font Test, two
@@ -1466,7 +1546,8 @@ class FontTest(Case, unittest.TestCase):
         not the former spinner's control codes; only NUL is unassigned there."""
         r = fr.run("ffemu-apple2", ["wait 10000 log Name:"] + FONT_TEST
                    + ["dump", "key right", "sleep 300", "dump"],
-                   settings=["display = ssd1306-128x32"], files=DSK)
+                   settings=["display = ssd1306-128x32"],
+                   flash=["oled-font = 6x16"], files=DSK)
         self.assertWaits(r, 1)
         lines = [line for line in r.lines if line and set(line) <= set(".#")]
         pages = (lines[:32], lines[32:64])

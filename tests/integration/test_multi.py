@@ -139,7 +139,8 @@ class Apple2Mode(fr.Case, unittest.TestCase):
             cmds.append("wait 3000 %s %s" % (kind, shown))
         r = fr.run(
             "ffemu-multi", cmds,
-            settings=["display = " + display, "fdd-type = apple2"], files=DSK)
+            settings=["display = " + display, "fdd-type = apple2"],
+            flash=["show-tracks-short = no"], files=DSK)
         self.assertWaits(r, 1 + len(steps))
 
     def test_led(self):

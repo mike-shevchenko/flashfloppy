@@ -23,10 +23,10 @@ IGRA = {"\u0418\u0433\u0440\u044b/\u0438\u0433\u0440\u0430.img":
 
 # The OLED's fonts. The small ones substitute plain ASCII for accented Latin.
 FONTS = {
-    "6x16": {},
-    "8x16": {"flash": ["oled-font = 8x16"]},
-    "7x8": {"flash": ["oled-font = 7x8"]},
-    "8x8": {"flash": ["oled-font = 8x8"]},
+    "6x16": {"flash": ["oled-font = 6x16", "display-order = N,S"]},
+    "8x16": {"flash": ["oled-font = 8x16", "display-order = N,S"]},
+    "7x8": {"flash": ["oled-font = 7x8", "display-order = N,S"]},
+    "8x8": {"flash": ["oled-font = 8x8", "display-order = N,S"]},
 }
 MOUNT = ["wait 15000 log Name:", "sleep 300", "dump"]
 
@@ -351,7 +351,8 @@ class NamesImage(fr.Case, unittest.TestCase):
         r = fr.run("ffemu", ["sleep 1000"] + ["key right", "sleep 200"] * i
                    + ["sleep 2500"] + keys
                    + ["wait 15000 log Name:", "sleep 300", "log", "dump"],
-                   flash=["short-name-codepage = " + page],
+                   flash=["short-name-codepage = " + page,
+                          "oled-font = 6x16", "display-order = N,S"],
                    drive_image=self.image)
         self.assertWaits(r, 1)
         return r

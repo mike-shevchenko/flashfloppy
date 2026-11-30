@@ -698,6 +698,29 @@ static void oled_double_width(void)
 }
 #endif
 
+static uint16_t oled_default_order(void)
+{
+    bool_t small = oled_small_font();
+
+    if (oled_height == 32)
+        return small
+            ? DISPLAY_ORDER(DISPLAY_TALL(5), DISPLAY_TALL(0), 7, 7)
+            : DISPLAY_ORDER(0, 1, 7, 7);
+    return small
+        ? DISPLAY_ORDER(DISPLAY_TALL(3), DISPLAY_TALL(0),
+            DISPLAY_TALL(1), DISPLAY_TALL(2))
+        : DISPLAY_ORDER(3, DISPLAY_TALL(0), 1, 7);
+}
+
+#ifndef MINIMAL_UI
+static uint8_t oled_default_wide(void)
+{
+    if (!oled_small_font())
+        return (oled_height == 64) ? m(0) : 0;
+    return (oled_height == 32) ? m(5) | m(0) : m(3) | m(0) | m(2);
+}
+#endif
+
 unsigned int lcd_row_columns(unsigned int row)
 {
     /* As oled_to_lcd_row() takes display_order on the normal screen, and on
@@ -706,13 +729,19 @@ unsigned int lcd_row_columns(unsigned int row)
     /* Only double height in minimal builds. */
     return lcd_columns;
 #else
+    uint8_t wide;
+
     if (!is_oled_display)
         return lcd_columns;
-    if (normal_mode
-        ? (lcd_display_order_wide() & (1 << row))
-        : (error_mode && ff_cfg.display_error_wide
-           && ((display_rows == 4) || (display_mode == DM_error))))
+    if (normal_mode) {
+        wide = (lcd_display_order() == DORD_default)
+            ? oled_default_wide() : lcd_display_order_wide();
+        if (wide & m(row))
+            return lcd_columns / 2;
+    } else if (error_mode && ff_cfg.display_error_wide
+               && ((display_rows == 4) || (display_mode == DM_error))) {
         return lcd_columns / 2;
+    }
     return lcd_columns;
 #endif
 }
@@ -732,9 +761,7 @@ static void oled_to_lcd_row(int in_row)
 #endif
     char *pc;
 
-    order = (oled_height == 32) ? DISPLAY_ORDER(0, 1, 7, 7)
-        : menu_mode ? DISPLAY_ORDER(3, 0, DISPLAY_TALL(1), 7)
-        : DISPLAY_ORDER(3, DISPLAY_TALL(0), 1, 7);
+    order = oled_default_order();
     /* Menus use two rows, enlarged whenever the display has room. */
     if (menu_mode && (small || (oled_height == 64)))
         order = DISPLAY_ORDER(DISPLAY_TALL(0), DISPLAY_TALL(1), 7, 7);
