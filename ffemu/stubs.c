@@ -251,7 +251,10 @@ static const struct emu_named interface_names[] = {
     { "jc", FINTF_JC }, { "shugart", FINTF_SHUGART },
     { "ibmpc", FINTF_IBMPC }, { "ibmpc-hdout", FINTF_IBMPC_HDOUT },
     { "jppc", FINTF_JPPC }, { "jppc-hdout", FINTF_JPPC_HDOUT },
-    { "akai-s950", FINTF_JPPC_HDOUT }, { "amiga", FINTF_AMIGA }
+    { "akai-s950", FINTF_JPPC_HDOUT }, { "amiga", FINTF_AMIGA },
+#if TARGET == TARGET_multi
+    { "auto", FINTF_AUTO }, { "apple2", FINTF_APPLE2 }
+#endif
 };
 static const struct emu_named host_names[] = {
     { "acorn", HOST_acorn }, { "akai", HOST_akai }, { "casio", HOST_casio },
@@ -331,6 +334,9 @@ static const struct emu_named notify_flags[] = {
 #define STRING { .kind = EMU_KIND_string }
 static const struct emu_option_info info[OPT_nr] = {
     [OPT_interface] = NAMED(interface_names),
+#if TARGET == TARGET_multi
+    [OPT_apple2_fw307_wiring_support] = YES_NO,
+#endif
     [OPT_host] = NAMED(host_names),
     [OPT_pin02] = NAMED(pin_names),
     [OPT_pin34] = NAMED(pin_names),

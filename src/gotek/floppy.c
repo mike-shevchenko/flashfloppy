@@ -29,8 +29,8 @@
 /* The wiring of Oleg Odintsov's Gotek firmware 307 for the Agat (gotek-sa390
  * at https://svn.code.sf.net/p/agat-hardware/code) has phases 0 and 1
  * elsewhere: on the MISO pad of the unfitted U8 (PA10 on QFN32, where the
- * standard wiring has it too) and on pin 32, SIDE. Found at boot like the
- * standard wiring, unless APPLE2_FW307 is 0. */
+ * standard wiring has it too) and on pin 32, SIDE. In multi, corresponding
+ * active-high inputs can be ANDed, accepting either wiring or both at once. */
 #define pin_alt_pha0 14 /* PB14 - (aka U8 pin 2, MISO) */
 #define pin_alt_pha1  4 /* PB4  - (aka SIDE) */
 #ifndef APPLE2_FW307
@@ -40,37 +40,43 @@
  * pins. It also makes room in that build, the fullest one. */
 #define APPLE2_FW307 !((MCU == MCU_stm32f105) && (LEVEL == LEVEL_debug))
 #endif
-#if (TARGET == TARGET_multi) && APPLE2_FW307
-static bool_t apple2_alt_pins;
+
+#if TARGET == TARGET_multi
+static bool_t fw307_wiring_supported(void)
+{
+    return APPLE2_FW307 && ff_cfg.apple2_fw307_wiring_support
+        && (board_id == BRDREV_Gotek_standard);
+}
 #else
-#define apple2_alt_pins FALSE
+#define fw307_wiring_supported() FALSE
 #endif
 
 #if TARGET_SUPPORTS_APPLE2
-/* The phases on, as bits 0-3, from latched port inputs: in the standard
- * wiring, or in the one @alt selects. The phases are active high. */
+/* The phases on, as bits 0-3, from latched port inputs. The phases are active
+ * high. Unused inputs of the other wiring are pulled high, neutral to AND. */
 #define std_phase_bits(idr_a, idr_b) \
     ((((idr_a) >> pin_pha0) & 1) | (((idr_a) >> (pin_pha1-1)) & 2) \
     | (((idr_b) << (2-pin_pha2)) & 4) | (((idr_a) << (3-pin_pha3)) & 8))
 #if TARGET == TARGET_multi
-static unsigned int phase_bits(uint16_t idr_a, uint16_t idr_b, bool_t alt)
+static unsigned int phase_bits(uint16_t idr_a, uint16_t idr_b)
 {
-    unsigned int pha;
+    unsigned int alt;
+    unsigned int pha = std_phase_bits(idr_a, idr_b);
 
-    if (!APPLE2_FW307 || !alt)
-        return std_phase_bits(idr_a, idr_b);
+    if (!fw307_wiring_supported())
+        return pha;
 
-    pha = ((idr_b >> (pin_alt_pha1-1)) & 2)
+    alt = ((idr_b >> (pin_alt_pha1-1)) & 2)
         | ((idr_b << (2-pin_pha2)) & 4)
         | ((idr_a << (3-pin_pha3)) & 8);
     if (mcu_package == MCU_QFN32)
-        pha |= (idr_a >> 10) & 1; /* PA10 */
+        alt |= (idr_a >> 10) & 1; /* PA10 */
     else
-        pha |= (idr_b >> pin_alt_pha0) & 1;
-    return pha;
+        alt |= (idr_b >> pin_alt_pha0) & 1;
+    return pha & alt;
 }
 #else
-#define phase_bits(idr_a, idr_b, alt) std_phase_bits(idr_a, idr_b)
+#define phase_bits(idr_a, idr_b) std_phase_bits(idr_a, idr_b)
 #endif
 #endif
 #define pin_sel0    0 /* PA0 */
@@ -152,7 +158,7 @@ static bool_t exti_irq_wanted(const struct exti_irq *e)
     case STEP_IRQ:
         return !apple2_mode;
     case SIDE_IRQ:
-        return !apple2_alt_pins;
+        return !apple2_mode || !fw307_wiring_supported();
     }
     return TRUE;
 }
@@ -200,62 +206,33 @@ static void dma_rd_set_active(bool_t active)
 
 bool_t apple2_mode;
 
-/* An Apple2 host holds all four stepper phases low at power-on, and raises
- * at most two of them while it seeks. A Shugart host leaves PA9 and PA10
- * high: nothing but the pull-up is on them, except on QFN32, where they are
- * the JC strap and the KC30 Select button. So we are on an Apple2 if at
- * least three of the four phase inputs are low in at least a quarter of
- * the samples: a host at rest may hold one phase on, and a Shugart host
- * leaves at most DIR low. Or if phase 3's input is, STEP in either wiring,
- * which a Shugart host never holds low: a host stopped on a half track
- * holds two phases on, and of the pairs of them, 0 and 1 and 1 and 2 leave
- * STEP low. The 307 wiring, where supported, is counted too, on the
- * standard boards only (on the enhanced ones PB14 is the SD card's MISO),
- * and the wiring with more inputs low is taken, the standard one on a tie:
- * the 307 wiring leaves PA9 unconnected, so a host at rest has three
- * inputs low in the standard wiring and four in its own. */
+/* An Apple2 host holds all four stepper phases low at power-on and after a
+ * normal DOS access, and may hold one on after recalibration or while it
+ * seeks. A Shugart host leaves PA9 and PA10 high: nothing but the pull-up is
+ * on them, except on QFN32, where they are the JC strap and KC30 Select. So
+ * count samples with no more than one phase on: a Shugart host leaves at most
+ * DIR low, with JC and Select as further QFN32 inputs which may be low. */
 void apple2_detect(unsigned int ms)
 {
     time_t t = time_now();
-    unsigned int i, j, nr, *low, lows[2][4] = { { 0 } };
-    unsigned int nr_sets = 1, set, best = 2, chosen = 0;
-
-    if (APPLE2_FW307 && (board_id == BRDREV_Gotek_standard))
-        nr_sets = 2;
+    unsigned int i, plausible = 0;
 
     for (i = 0; i < ms; i++) {
-        uint16_t idr_a = gpioa->idr, idr_b = gpiob->idr;
-        for (set = 0; set < nr_sets; set++) {
-            unsigned int high = phase_bits(idr_a, idr_b, set);
-            for (low = lows[set], j = 0; j < 4; j++, high >>= 1)
-                low[j] += !(high & 1);
-        }
+        unsigned int high = phase_bits(gpioa->idr, gpiob->idr);
+        if ((high & (high - 1)) == 0)
+            plausible++;
         delay_from(t, time_ms(i + 1));
     }
-
-    for (set = 0; set < nr_sets; set++) {
-        for (low = lows[set], nr = 0, j = 0; j < 4; j++)
-            nr += (low[j] >= ms/4);
-        if (nr > best) {
-            best = nr;
-            chosen = set;
-        }
-    }
-    low = lows[chosen];
-    apple2_mode = (best >= 3) || (low[3] >= ms/4);
-#if APPLE2_FW307
-    apple2_alt_pins = (chosen == 1);
-#endif
+    apple2_mode = plausible >= ms/4;
 
 #if LEVEL == LEVEL_debug
-    /* Phases 0 and 1 are on the KC30 rotary pins: no encoder then. */
-    if (apple2_mode && !apple2_alt_pins)
+    /* Phases 0 and 1 use the KC30 rotary pins: no encoder then. */
+    if (apple2_mode)
         has_kc30_header = 0;
 #endif
 
-    printk("Apple2 %s%s (%u/%u/%u/%u %ums)\n",
-           apple2_mode ? "on" : "off", apple2_alt_pins ? " (fw307)" : "",
-           low[0], low[1], low[2], low[3], ms);
+    printk("Apple2 %s (%u/%u)\n",
+           apple2_mode ? "on" : "off", plausible, ms);
 }
 
 #endif
@@ -337,17 +314,18 @@ static void board_floppy_init(void)
     }
 
 #if TARGET_SUPPORTS_APPLE2
-    if (apple2_mode && !apple2_alt_pins) {
-        gpio_configure_pin(gpioa, pin_pha0,  GPI_bus);
-        gpio_configure_pin(gpioa, pin_pha1,  GPI_bus);
-    } else if (apple2_mode) {
-        /* Phase 1 is on pin_side, configured below. */
-        if (mcu_package == MCU_QFN32)
-            gpio_configure_pin(gpioa, 10,  GPI_bus);
-        else
-            gpio_configure_pin(gpiob, pin_alt_pha0,  GPI_bus);
-    }
     if (apple2_mode) {
+#if TARGET == TARGET_multi
+        unsigned int mode = fw307_wiring_supported() ? GPI_pull_up : GPI_bus;
+#else
+        unsigned int mode = GPI_bus;
+#endif
+        gpio_configure_pin(gpioa, pin_pha0,  mode);
+        gpio_configure_pin(gpioa, pin_pha1,  mode);
+#if TARGET == TARGET_multi
+        if (fw307_wiring_supported() && (mcu_package != MCU_QFN32))
+            gpio_configure_pin(gpiob, pin_alt_pha0, mode);
+#endif
         gpio_configure_pin(gpiob, pin_pha2,  GPI_bus);
         gpio_configure_pin(gpioa, pin_pha3,  GPI_bus);
         timer_init(&step_timer, POLL_step, NULL);
@@ -360,7 +338,13 @@ static void board_floppy_init(void)
 #endif
     gpio_configure_pin(gpioa, pin_sel0,  GPI_bus);
     gpio_configure_pin(gpiob, pin_wgate, GPI_bus);
+#if TARGET == TARGET_multi
+    gpio_configure_pin(gpiob, pin_side,
+                       (apple2_mode && fw307_wiring_supported())
+                       ? GPI_pull_up : GPI_bus);
+#else
     gpio_configure_pin(gpiob, pin_side,  GPI_bus);
+#endif
 
     /* PA[15:13], PB[12], PC[11:10], PB[9:1], PA[0] */
     afio->exticr[4-1] = 0x0001;
@@ -384,7 +368,7 @@ static void board_floppy_init(void)
     exti->rtsr = 0xffff;
     exti->ftsr = 0xffff;
     exti->imr = m(pin_wgate) | m(pin_sel0)
-        | (apple2_alt_pins ? 0 : m(pin_side));
+        | ((apple2_mode && fw307_wiring_supported()) ? 0 : m(pin_side));
 
     gpiob_setreset = (uint32_t)(uintptr_t)&gpiob->bsrr;
 }
@@ -531,7 +515,7 @@ static void POLL_step(void *unused)
 
     /* Debounce the phase signals. */
     pha = _pha;
-    _pha = phase_bits(idr_a, idr_b, apple2_alt_pins);
+    _pha = phase_bits(idr_a, idr_b);
     pha &= _pha;
     apple2_phases = pha; /* for the display */
 
