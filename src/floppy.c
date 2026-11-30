@@ -592,7 +592,9 @@ void floppy_get_track(struct track_info *ti)
         : drive.cyl / (active ? (drive.image->step ?: 1) : 2);
     ti->side = active ? drive.head & (drive.image->nr_sides - 1) : 0;
     ti->sel = drive.sel;
-    ti->writing = (active && dma_wr->state != DMA_inactive);
+    ti->write_active = active && (dma_wr->state != DMA_inactive);
+    ti->writing = active
+        && ((dma_wr->state == DMA_starting) || (dma_wr->state == DMA_active));
     ti->in_da_mode = active ? in_da_mode(drive.image, ti->cyl) : FALSE;
 #if TARGET_SUPPORTS_APPLE2
     ti->phases = apple2_mode ? apple2_phases : 0;
