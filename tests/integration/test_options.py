@@ -14,8 +14,8 @@ FF_CFG = os.path.join(
 
 # The options whose values code of their own parses, such as display-type.
 TEXT = {
-    "display-type", "display-order", "osd-display-order", "motor-delay",
-    "chgrst"}
+    "display-type", "display-order", "selector-display-order",
+    "osd-display-order", "motor-delay", "chgrst"}
 
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]*$")
 
@@ -91,6 +91,20 @@ class Options(unittest.TestCase):
                 if number:
                     self.assertEqual(kind, "number")
                 self.assertEqual(values | flags, names)
+
+    def test_recommended_defaults(self):
+        r = fr.run("ffemu", ["flash"], flash=["display-order = default"])
+        expected = {
+            "show-filename-ext": "auto", "show-tracks-short": "yes",
+            "show-slot-count": "yes",
+            "show-dir-slash": "yes", "display-scroll-by-pixel": "yes",
+            "display-error-wide": "yes", "oled-font": "auto",
+            "display-order": "default"
+        }
+        actual = r.flash()
+        for name, value in expected.items():
+            with self.subTest(option=name):
+                self.assertEqual(actual.get(name), value, r.report())
 
     def test_table_matches_ff_cfg(self):
         self.check_table("ffemu")
