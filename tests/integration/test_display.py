@@ -959,6 +959,22 @@ class SmallFonts(fr.Case, unittest.TestCase):
                 self.assertTrue(name.startswith("A"), r.report())
                 self.assertIn("T:00.0", status, r.report())
 
+    def test_same_row_with_different_widths(self):
+        """Repeated content rows keep their own `d` and `w` suffixes."""
+        for font in ("7x8", "8x8"):
+            with self.subTest(font=font):
+                r = fr.run(
+                    "ffemu", ["wait 10000 log Name:"] + steps(3)
+                    + ["sleep 100", "dump", "flash"],
+                    settings=["display = ssd1306-128x64"],
+                    flash=["display-type = oled-128x64",
+                           "display-order = Cd,Cw,C", "oled-font = " + font,
+                           "show-tracks-short = no"],
+                    files={"ABCDEFGHIJKL.IMG": bytes(737280)})
+                self.assertWaits(r, 1)
+                self.assertEqual(r.flash().get("display-order"), "Cd,Cw,C",
+                                 r.report())
+
 
 def glyph_columns(font, text):
     """The pixel columns of @text in @font, each a tuple of its 16 pixels, top

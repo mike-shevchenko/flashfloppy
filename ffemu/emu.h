@@ -240,6 +240,9 @@ void emu_flash_set_lcd(void *cfg, unsigned int cols, unsigned int rows);
 int emu_flash_display_auto(const void *cfg);
 /* Whether oled-font in @cfg selects a small font on an OLED of @height pixels. */
 int emu_flash_small_font(const void *cfg, unsigned int height);
+/* The dimensions of the font that oled-font in @cfg selects on such an OLED. */
+void emu_flash_font_size(const void *cfg, unsigned int height,
+                         unsigned int *width, unsigned int *font_height);
 /* Whether display-order in @cfg fills the display that display-type gives
  * exactly, as the firmware lays it out: rows of 16 pixels on an OLED, of
  * which a double one, d or w, takes two, and on an LCD the first ones, all

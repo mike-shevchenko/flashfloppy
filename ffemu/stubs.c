@@ -555,13 +555,14 @@ static int display_order_row(char c)
     return -1;
 }
 
-static bool_t parse_display_order(char *s, uint32_t *v, uint8_t *wide)
+static bool_t parse_display_order(char *s, uint32_t *v, uint8_t *wide,
+                                  uint8_t *positions)
 {
     unsigned int sh = 0;
     int row = -1;
     char *next;
 
-    *wide = 0;
+    *wide = *positions = 0;
     if (!strcmp(s, "default")) {
         *v = DORD_default;
         return TRUE;
@@ -574,8 +575,10 @@ static bool_t parse_display_order(char *s, uint32_t *v, uint8_t *wide)
                 && (((s[1] != 'd') && (s[1] != 'w')) || (s[2] != '\0'))))
             return FALSE;
         *v |= (row | ((s[1] != '\0') ? DORD_double : 0)) << sh;
-        if (s[1] == 'w')
+        if (s[1] == 'w') {
             *wide |= 1 << row;
+            *positions |= 1 << (sh / DORD_shift);
+        }
         sh += DORD_shift;
     }
     /* Blank rows for the rest, within the 16 bits that the option has. */
@@ -651,7 +654,7 @@ static bool_t parse_option(unsigned int i, struct ff_cfg *f, const char *text)
     unsigned int sz = option[i].size, n;
     char s[64];
     uint32_t v = 0;
-    uint8_t wide;
+    uint8_t wide, positions;
 
     if (sz > 4) {
         /* A string: quoted, or as FF.CFG takes it unquoted. */
@@ -717,13 +720,16 @@ static bool_t parse_option(unsigned int i, struct ff_cfg *f, const char *text)
         goto store;
     case OPT_display_order: case OPT_selector_display_order:
     case OPT_osd_display_order:
-        if (!parse_display_order(s, &v, &wide))
+        if (!parse_display_order(s, &v, &wide, &positions))
             return FALSE;
         /* As the firmware, which draws no OSD row wide. */
-        if (i == OPT_display_order)
+        if (i == OPT_display_order) {
             f->display_order_wide = wide;
-        else if (i == OPT_selector_display_order)
+            f->display_order_wide_pos = positions;
+        } else if (i == OPT_selector_display_order) {
             f->selector_display_order_wide = wide;
+            f->selector_display_order_wide_pos = positions;
+        }
         goto store;
     default:
         /* A plain number. */
@@ -740,10 +746,10 @@ store:
 }
 
 /* A display order: its rows by their initials, less the blank ones that the
- * parser adds; @wide has a bit for each content row drawn double width.
- * Row 6, which no initial names, keeps its digit. */
+ * parser adds. @wide is the legacy content mask, @positions the position mask,
+ * zero for old flash slots. Row 6, which no initial names, keeps its digit. */
 static void format_display_order(char *buf, unsigned int size, uint16_t v,
-                                 uint8_t wide)
+                                 uint8_t wide, uint8_t positions)
 {
     unsigned int nr = 4, i, n = 0;
 
@@ -761,6 +767,7 @@ static void format_display_order(char *buf, unsigned int size, uint16_t v,
         n += snprintf(buf + n, size - n, "%s%c%s", i ? "," : "",
                       (c != 'x') ? c : '0' + (row & DORD_row),
                       !(row & DORD_double) ? ""
+                      : positions ? (positions & (1 << i)) ? "w" : "d"
                       : (wide & (1 << (row & DORD_row))) ? "w" : "d");
     }
 }
@@ -838,7 +845,10 @@ static unsigned int format_option(unsigned int i, const struct ff_cfg *f,
         format_display_order(
             buf, size, v, (i == OPT_display_order) ? f->display_order_wide
             : (i == OPT_selector_display_order)
-            ? f->selector_display_order_wide : 0);
+            ? f->selector_display_order_wide : 0,
+            (i == OPT_display_order) ? f->display_order_wide_pos
+            : (i == OPT_selector_display_order)
+            ? f->selector_display_order_wide_pos : 0);
         break;
     default:
         snprintf(buf, size, "%u", (unsigned int)v);
@@ -1024,12 +1034,23 @@ void emu_flash_set_display_auto(void *cfg)
     ((struct ff_cfg *)cfg)->display_type = DISPLAY_auto;
 }
 
-int emu_flash_small_font(const void *cfg, unsigned int height)
+void emu_flash_font_size(const void *cfg, unsigned int height,
+                         unsigned int *width, unsigned int *font_height)
 {
     unsigned int font = ((const struct ff_cfg *)cfg)->oled_font;
 
-    return (font == FONT_auto) ? (height == 32)
-        : (font == FONT_7x8) || (font == FONT_8x8);
+    if (font == FONT_auto)
+        font = (height == 32) ? FONT_7x8 : FONT_6x16;
+    *width = (font == FONT_6x16) ? 6 : (font == FONT_7x8) ? 7 : 8;
+    *font_height = ((font == FONT_7x8) || (font == FONT_8x8)) ? 8 : 16;
+}
+
+int emu_flash_small_font(const void *cfg, unsigned int height)
+{
+    unsigned int width, font_height;
+
+    emu_flash_font_size(cfg, height, &width, &font_height);
+    return font_height == 8;
 }
 
 int emu_flash_order_fits(const void *cfg, int oled, unsigned int height,

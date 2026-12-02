@@ -204,6 +204,10 @@ struct packed ff_cfg {
 #if TARGET == TARGET_multi
     bool_t apple2_fw307_wiring_support;
 #endif
+    /* Position masks for repeated rows with different widths; zero in old
+     * flash slots, whose content masks keep their original meaning. */
+    uint8_t display_order_wide_pos;
+    uint8_t selector_display_order_wide_pos;
 };
 
 extern struct ff_cfg ff_cfg;
