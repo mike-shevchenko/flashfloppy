@@ -149,9 +149,9 @@ struct oled_font {
 };
 void lcd_clear(void);
 void lcd_write(int col, int row, int min, const char *str);
-/* The order in use on the normal or selector screen, and its wide rows. */
-uint16_t lcd_display_order(void);
-uint8_t lcd_display_order_wide(void);
+/* The order in use on the normal or selector screen in the low 16 bits, and
+ * its wide-row mask in the next 8. */
+uint32_t lcd_display_order(void);
 /* The columns of text row @row that show. */
 unsigned int lcd_row_columns(unsigned int row);
 /* With lcd_write()'s row, the row's layout of half width, which an OLED shows

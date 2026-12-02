@@ -290,14 +290,16 @@ class Apple2(Case, unittest.TestCase):
             flash=["oled-font = 8x16"], files=DSK)
         self.assertEqual(rows[2], "000/000  T:100.1", r.report())
 
-    def status_pixels(self, order, font, tracks=1):
+    def status_pixels(self, order, font, tracks=1, size=64):
         """The OLED's pixels, as rows of `.` and `#`, with display-order
-        @order on 128x64, once the head is @tracks half tracks in."""
+        @order on a panel @size pixels high, once the head is @tracks half
+        tracks in."""
         r = fr.run(
             "ffemu-apple2", ["wait 10000 log Name:"] + half_tracks(tracks)
             + ["sleep 500", "dump"],
-            settings=["display = ssd1306-128x64"],
-            flash=["display-type = oled-128x64", "display-order = " + order,
+            settings=["display = ssd1306-128x%d" % size],
+            flash=["display-type = oled-128x%d" % size,
+                   "display-order = " + order,
                    "oled-font = " + font, "show-tracks-short = no"],
             files=DSK)
         self.assertWaits(r, 1)
@@ -320,6 +322,48 @@ class Apple2(Case, unittest.TestCase):
             self.assertEqual(actual, {(x, y) for x in xs for y in ys},
                              f"phase {side}")
 
+    def test_spinner_8x16_geometry(self):
+        """The 14x14 glyph preserves its original shape exactly."""
+        glyph = (0b1100000, 0b1111000, 0b0110000, 0b0000010,
+                 0b0000110, 0b0000111, 0b0000011)
+        frames = [self.status_pixels("0,1", "8x16", n) for n in range(1, 5)]
+        for frame, side in zip(frames, (1, 2, 3, 0)):
+            expected = set()
+            for x in range(14):
+                for y in range(14):
+                    if not (glyph[min(y, 13-y)] & (1 << min(x, 13-x))):
+                        continue
+                    s = ((2 if y < 13-x else 3) if y < x
+                         else (0 if y > 13-x else 1))
+                    if s == side:
+                        expected.add((105+x, 16+y))
+            actual = {(x, y) for y in range(16, 32) for x in range(104, 120)
+                      if frame[y][x] == "#"}
+            self.assertEqual(actual, expected, f"phase {side}")
+
+    def test_spinner_small_geometry(self):
+        """Small fonts have the same 8x8 square, with four-pixel bars."""
+        bars = {
+            0: (range(2, 6), range(6, 8)),
+            1: (range(0, 2), range(2, 6)),
+            2: (range(2, 6), range(0, 2)),
+            3: (range(6, 8), range(2, 6)),
+        }
+        for font, w, col in (("7x8", 7, 14), ("8x8", 8, 13)):
+            left = col*w + (2*w - 8)//2
+            for size, order, top in ((32, "N,S", 8), (32, "N,Sd,I", 12),
+                                     (64, "N,S", 20)):
+                with self.subTest(font=font, size=size, order=order):
+                    frames = [self.status_pixels(order, font, n, size)
+                              for n in range(1, 5)]
+                    for frame, side in zip(frames, (1, 2, 3, 0)):
+                        actual = {(x-left, y-top) for y in range(top, top+8)
+                                  for x in range(left, left+8)
+                                  if frame[y][x] == "#"}
+                        xs, ys = bars[side]
+                        expected = {(x, y) for x in xs for y in ys}
+                        self.assertEqual(actual, expected, f"phase {side}")
+
     def check_spinner(self, font, x, w):
         """The spinner, @w pixels wide from @x, in the status row of double
         height is that of normal height, centered."""
@@ -327,9 +371,10 @@ class Apple2(Case, unittest.TestCase):
         tall = self.status_pixels("0,1d", font)
         spinner = [row[x:x+w] for row in normal[16:32]]
         self.assertIn("#", "".join(spinner))
-        blank = ["." * w] * 8
+        blank = ["." * w] * (7 if font == "8x16" else 8)
+        bottom = ["." * w] * (9 if font == "8x16" else 8)
         self.assertEqual(
-            [row[x:x+w] for row in tall[16:48]], blank + spinner + blank)
+            [row[x:x+w] for row in tall[16:48]], blank + spinner + bottom)
 
     def test_spinner_double_height(self):
         self.check_spinner("6x16", 1 + 14*6, 12)
@@ -516,9 +561,9 @@ class DoubleWidth(Case, unittest.TestCase):
     """A row given as `w` in display-order, double height and double width on
     an OLED: the left half of the row, magnified. The status row has a layout
     of its own there, the track alone at the row's right, the mode of the long
-    form at its left. An Apple2 default spinner stretches with the row, while
-    the compact one keeps its normal size, centered. Row 4 keeps its compact
-    layout."""
+    form at its left. A 16-row font's default Apple2 spinner stretches with the
+    row, while compact and small-font spinners keep their normal size. Row 4
+    keeps its compact layout."""
 
     def pixels(self, name, commands, order, font, flash=(), files=PC,
                mounted=True):
@@ -691,8 +736,28 @@ class DoubleWidth(Case, unittest.TestCase):
                 self.assertEqual(
                     [row[wide_x:wide_x+2*w] for row in wide[0:32]], scaled)
 
+    def test_apple2_small_spinner_not_scaled(self):
+        """Small-font spinners stay 8x8 and centered in wide rows too."""
+        for font, normal_x, compact_x in (
+                ("7x8", 101, 73), ("8x8", 108, 68)):
+            with self.subTest(font=font):
+                normal = self.pixels(
+                    "ffemu-apple2", ["key phase-in"], "0,1", font, files=DSK)
+                wide = self.pixels(
+                    "ffemu-apple2", ["key phase-in"], "1w,0", font, files=DSK)
+                compact = self.pixels(
+                    "ffemu-apple2", ["key phase-in"], "1w,0", font, files=DSK,
+                    flash=["show-tracks-short = yes"])
+                expected = [row[normal_x:normal_x+8] for row in normal[20:28]]
+                self.assertIn("#", "".join(expected))
+                self.assertEqual(
+                    [row[108:116] for row in wide[4:12]], expected)
+                self.assertEqual(
+                    [row[compact_x:compact_x+8] for row in compact[4:12]],
+                    expected)
+
     def test_apple2_compact_spinner(self):
-        """The compact wide row keeps the normal-sized spinner, centered."""
+        """The compact wide row keeps the normal-sized 6x16 spinner."""
         normal = self.pixels(
             "ffemu-apple2", ["key phase-in"], "0,1", "6x16", files=DSK)
         wide = self.pixels(
@@ -702,7 +767,7 @@ class DoubleWidth(Case, unittest.TestCase):
         self.assertIn("#", "".join(spinner))
         blank = ["." * 12] * 8
         self.assertEqual(
-            [row[74:86] for row in wide[0:32]], blank + spinner + blank)
+            [row[75:87] for row in wide[0:32]], blank + spinner + blank)
 
     def test_osd(self):
         """FF OSD gets the status row of normal width."""

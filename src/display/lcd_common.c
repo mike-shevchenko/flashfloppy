@@ -534,7 +534,8 @@ unpack_glyph:
 /* Draw content @row's phase spinner over its rendering in buffer[], which
  * holds @half of a double-height row, or 0 for normal height. In a @wide row,
  * @stretched selects a two-cell spinner before stretching; otherwise only a
- * one-cell spinner is drawn over the stretched row. */
+ * one-cell spinner is drawn over the stretched row. Small-font spinners are
+ * never enlarged with a wide row. */
 static void oled_draw_spinner(unsigned int row, unsigned int half,
                               bool_t wide, bool_t stretched)
 {
@@ -543,13 +544,19 @@ static void oled_draw_spinner(unsigned int row, unsigned int half,
     unsigned int col = wide ? s->wide_col : s->col;
     unsigned int width = wide ? s->wide_width : s->width;
     unsigned int x = col * w + (w == 6);
+    unsigned int cell_w = (wide && !stretched) ? 2*w : w;
+    unsigned int offset = (wide && !stretched) ? 2*x : x;
     bool_t small = oled_small_font();
 
-    if (!width || (s->row != row) || (display_mode != DM_normal)
-        || (wide && ((width == 2) != stretched)))
+    if (!width || (s->row != row) || (display_mode != DM_normal))
         return;
-    oled_spinner(&buffer[(wide && !stretched) ? 2*x : x], w, s->phases, half,
-                 small, small && half && !stretched);
+    /* The 8x8 spinner is never enlarged with its row. */
+    if (wide && (small ? stretched : ((width == 2) != stretched)))
+        return;
+    if (!small && wide && !stretched && (w == 6))
+        offset++;
+    oled_spinner(&buffer[offset], (small && (width == 2)) ? cell_w : w,
+                 s->phases, half, small);
 }
 #endif
 
@@ -729,13 +736,15 @@ unsigned int lcd_row_columns(unsigned int row)
     /* Only double height in minimal builds. */
     return lcd_columns;
 #else
+    uint32_t order;
     uint8_t wide;
 
     if (!is_oled_display)
         return lcd_columns;
     if (normal_mode) {
-        wide = (lcd_display_order() == DORD_default)
-            ? oled_default_wide() : lcd_display_order_wide();
+        order = lcd_display_order();
+        wide = ((uint16_t)order == DORD_default)
+            ? oled_default_wide() : order >> 16;
         if (wide & m(row))
             return lcd_columns / 2;
     } else if (error_mode && ff_cfg.display_error_wide
