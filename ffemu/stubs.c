@@ -1233,13 +1233,13 @@ void fw_floppy_insert(unsigned int unit, struct slot *slot);
 void fw_floppy_cancel(void);
 
 #if TARGET == TARGET_multi
-void fw_apple2_detect(unsigned int ms);
+void fw_floppy_detect_interface(unsigned int ms);
 static volatile bool_t fdd_detected;
 
 /* The firmware's detection of the host at boot, noted as done. */
-void apple2_detect(unsigned int ms)
+void floppy_detect_interface(unsigned int ms)
 {
-    fw_apple2_detect(ms);
+    fw_floppy_detect_interface(ms);
     fdd_detected = TRUE;
 }
 

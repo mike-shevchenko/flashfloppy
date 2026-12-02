@@ -161,7 +161,7 @@ enum {
 static enum {
     DLG_none, DLG_quit, DLG_display, DLG_rows, DLG_flash, DLG_emul,
     DLG_order, DLG_externals, DLG_message, DLG_fdfile, DLG_unpack, DLG_write,
-    DLG_fdhelp, DLG_nr
+    DLG_fdhelp, DLG_phase_reset, DLG_nr
 } dialog;
 /* The message box over a dialog: what it says, and the dialog it returns
  * to when closed. */
@@ -1876,7 +1876,8 @@ static bool order_warning_only(void);
 static bool takes_yes_no(int d)
 {
     return (d == DLG_quit) || (d == DLG_rows) || (d == DLG_emul)
-        || ((d == DLG_order) && !order_warning_only()) || (d == DLG_fdfile);
+        || ((d == DLG_order) && !order_warning_only()) || (d == DLG_fdfile)
+        || (d == DLG_phase_reset);
 }
 
 /* The bottom line: the keys of the dialog open, or else of ffemu. */
@@ -2855,6 +2856,28 @@ static const char *default_order(bool oled, bool tall, bool small)
     return tall ? "D,Nw,S" : "N,S";
 }
 
+static void draw_phase_reset_dialog(void)
+{
+    static const char * const text[] = {
+        "FDD type is Apple2, but the firmware detected Shugart.",
+        "Stepper phases left on caused the mismatch.",
+        "Reset phases and restart?"
+    };
+    int w = 32, y, x;
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(text); i++)
+        if ((int)strlen(text[i]) + 8 > w)
+            w = strlen(text[i]) + 8;
+    dialog_box(w, ARRAY_SIZE(text) + 5, "FDD type", &y, &x);
+    for (i = 0; i < ARRAY_SIZE(text); i++)
+        put(y + 2 + i, x + 4, w - 5, COLOR_PAIR(CP_dialog), "%s", text[i]);
+    button(y + ARRAY_SIZE(text) + 2, x + w / 2 - 12, button_attr(0),
+           "  Yes  ");
+    button(y + ARRAY_SIZE(text) + 2, x + w / 2 + 4, button_attr(1),
+           "  No  ");
+}
+
 static void draw_order_dialog(void)
 {
     char value[64], line[4][160];
@@ -2954,6 +2977,9 @@ static void draw_dialog(void)
         draw_flash_dialog();
         draw_fdhelp();
         break;
+    case DLG_phase_reset:
+        draw_phase_reset_dialog();
+        break;
     case DLG_message:
         /* Over the dialog it came from. */
         if (msg_return == DLG_flash)
@@ -2969,7 +2995,7 @@ static void draw_dialog(void)
 enum {
     DK_none, DK_taken, DK_quit, DK_display, DK_rows_yes, DK_rows_no,
     DK_emul_yes, DK_emul_no, DK_order_yes, DK_order_no, DK_externals,
-    DK_drive, DK_fdfile_yes, DK_fdfile_no,
+    DK_drive, DK_fdfile_yes, DK_fdfile_no, DK_phase_reset,
     DK_unpack, DK_write, DK_recommend
 };
 
@@ -3150,6 +3176,15 @@ static int dialog_key(int key)
             return DK_taken;
         dialog = (dialog == DLG_write) ? write_return : DLG_flash;
         return ((key == '\n') && (dialog_button == 0)) ? done : DK_taken;
+    }
+
+    if (dialog == DLG_phase_reset) {
+        int done = ((key == '\n') && (dialog_button == 0))
+            ? DK_phase_reset : DK_taken;
+        if ((key != 27) && (key != '\n'))
+            return DK_taken;
+        dialog = DLG_none;
+        return done;
     }
 
     /* The rows, emul and order dialogs have no way back: the display or the
@@ -4695,16 +4730,15 @@ static void check_fdd_type(void)
     emu_fdd_status(&apple2, &cyl, &side, &sel, &image);
     if (!apple2 == (emu_fdd_type != EMU_FDD_TYPE_apple2))
         return;
-    show_message((dialog == DLG_message) ? msg_return : dialog, "FDD type",
-                 apple2 ? "The FDD type is Shugart, but at power-on the "
-                 "firmware took the host for an Apple2 and serves it in "
-                 "Apple2 mode. Power-cycle with Home, the host's signals at "
-                 "rest"
-                 : "The FDD type is Apple2, but at power-on the firmware took "
-                 "the host for a Shugart one and serves it in Shugart mode: "
-                 "the stepper phases left on, as 3 and 0 after a step, held "
-                 "too few of its inputs low. Release them with \\ and "
-                 "power-cycle with Home");
+    if (apple2) {
+        show_message((dialog == DLG_message) ? msg_return : dialog, "FDD type",
+                     "The FDD type is Shugart, but at power-on the firmware "
+                     "took the host for an Apple2 and serves it in Apple2 "
+                     "mode. Power-cycle with Home, the host's signals at rest");
+    } else {
+        dialog = DLG_phase_reset;
+        dialog_button = 0;
+    }
 }
 
 static void draw_fdfile_dialog(void)
@@ -5748,6 +5782,9 @@ static void handle_key(int key)
     }
     case DK_order_no:
         leave(KEY_ACT_reset);
+    case DK_phase_reset:
+        ui_fdd_action(FDD_ACT_release);
+        leave(KEY_ACT_reset);
     case DK_externals:
         /* The drive's settings first: the new type restarts the device. */
         ui_usb_set_drive(dialog_usb_fat == 1, dialog_usb_sfn,
@@ -6213,6 +6250,9 @@ static void check_dialog_states(int d)
                              order_w);
             }
         }
+        break;
+    case DLG_phase_reset:
+        check_buttons(d, 2);
         break;
     case DLG_message:
         fd_open();
