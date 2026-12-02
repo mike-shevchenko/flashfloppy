@@ -2833,7 +2833,7 @@ static void draw_emul_dialog(void)
  * display has, and the display's kind; and what FF.CFG on the drive says about
  * display-order, as for the rows dialog. */
 static uint8_t order_cfg[256];
-static unsigned int order_taken, order_room;
+static unsigned int order_taken, order_room, order_w;
 static unsigned int order_height, order_font_w, order_font_h;
 static bool order_oled, order_tall, order_small;
 static int order_file;
@@ -2862,11 +2862,13 @@ static void draw_order_dialog(void)
 
     option_value(order_cfg, "display-order", value, sizeof(value));
     if (order_oled) {
-        nr = 1;
+        nr = 2;
         snprintf(line[0], sizeof(line[0]),
-                 "Warning: display-order = %s occupies %u rows, while the "
-                 "128x%u display and the chosen font %ux%u provide %u rows.",
-                 value, order_taken, order_height, order_font_w, order_font_h,
+                 "Warning: display-order = %s occupies %u rows,", value,
+                 order_taken);
+        snprintf(line[1], sizeof(line[1]),
+                 "while the 128x%u display and the chosen font %ux%u provide "
+                 "%u rows.", order_height, order_font_w, order_font_h,
                  order_room);
     } else {
         nr = 2;
@@ -2893,6 +2895,7 @@ static void draw_order_dialog(void)
     for (i = 0; i < nr; i++)
         if ((int)strlen(line[i]) + 8 > w)
             w = strlen(line[i]) + 8;
+    order_w = w;
     h = nr + 5;
 
     dialog_box(w, h, "Display order", &y, &x);
@@ -6202,6 +6205,12 @@ static void check_dialog_states(int d)
             for (j = ROWS_FILE_none; j <= ROWS_FILE_image; j++) {
                 order_file = j;
                 check_buttons(d, order_warning_only() ? 1 : 2);
+                if ((order_w > 99)
+                    && (probe_nr_found < ARRAY_SIZE(probe_found)))
+                    snprintf(probe_found[probe_nr_found++],
+                             sizeof(probe_found[0]),
+                             "Display order: %u columns wide, more than 99",
+                             order_w);
             }
         }
         break;
