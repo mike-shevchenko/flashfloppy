@@ -21,7 +21,6 @@ ifeq ($(mcu),stm32f105)
 # -Os alone, each measured, at a little speed in loops.
 FLAGS += -fno-schedule-insns2 -fno-move-loop-invariants
 FLAGS += -fmerge-all-constants -fno-ipa-sra -fno-caller-saves
-FLAGS += -fno-if-conversion -fno-if-conversion2
 FLAGS += -fno-partial-inlining -fno-inline-small-functions
 
 FLAGS += -mcpu=cortex-m3

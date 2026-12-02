@@ -1039,6 +1039,35 @@ class SmallFonts(fr.Case, unittest.TestCase):
                 self.assertWaits(r, 1)
                 self.assertEqual(r.flash().get("display-order"), "Cd,Cw,C",
                                  r.report())
+                pixels = [line for line in r.lines
+                          if line and set(line) <= set(".#")]
+                first = oled_text(pixels, 0, font)
+                second = oled_text(pixels, 16, font, wide=True)
+                third = oled_text(pixels, 32, font)
+                expected = "ABCDE0T03" if font == "7x8" else "ABCD0T03"
+                self.assertEqual(second, expected, r.report())
+                self.assertEqual(first, third, r.report())
+
+    def test_wide_then_plain_same_row(self):
+        """A plain repeated row stays narrow after a wide one on 128x64."""
+        for font, expected in (("7x8", "ABCDEFGHIJKL  0T03"),
+                               ("8x8", "ABCDEFGHIJK 0T03")):
+            with self.subTest(font=font):
+                r = fr.run(
+                    "ffemu", ["wait 10000 log Name:"] + steps(3)
+                    + ["sleep 100", "dump", "flash"],
+                    settings=["display = ssd1306-128x64"],
+                    flash=["display-type = oled-128x64",
+                           "display-order = Cw,C", "oled-font = " + font,
+                           "show-tracks-short = no"],
+                    files={"ABCDEFGHIJKL.IMG": bytes(737280)})
+                self.assertWaits(r, 1)
+                self.assertEqual(r.flash().get("display-order"), "Cw,C",
+                                 r.report())
+                pixels = [line for line in r.lines
+                          if line and set(line) <= set(".#")]
+                self.assertEqual(oled_text(pixels, 16, font), expected,
+                                 r.report())
 
 
 def glyph_columns(font, text):

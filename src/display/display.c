@@ -14,12 +14,14 @@ uint8_t display_type;
 uint32_t lcd_display_order(void)
 {
     uint16_t order = ff_cfg.display_order;
-    uint8_t wide = ff_cfg.display_order_wide;
+    uint16_t wide = ff_cfg.display_order_wide
+        | (ff_cfg.display_order_wide_pos << 8);
 
     if ((display_mode == DM_selector)
         && (ff_cfg.selector_display_order != DORD_default)) {
         order = ff_cfg.selector_display_order;
-        wide = ff_cfg.selector_display_order_wide;
+        wide = ff_cfg.selector_display_order_wide
+            | (ff_cfg.selector_display_order_wide_pos << 8);
     }
     return order | ((uint32_t)wide << 16);
 }

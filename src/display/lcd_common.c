@@ -759,7 +759,8 @@ unsigned int lcd_row_columns(unsigned int row)
  * 128x32, else 16. A small font's rows are always double height on 128x64. */
 static void oled_to_lcd_row(int in_row)
 {
-    uint16_t order, configured = lcd_display_order();
+    uint16_t order;
+    uint32_t configured = lcd_display_order();
     int i = 0, row, half;
     bool_t large = FALSE;
     bool_t small = oled_small_font();
@@ -767,6 +768,8 @@ static void oled_to_lcd_row(int in_row)
     bool_t auto_large = small && (oled_height == 64);
 #ifndef MINIMAL_UI
     bool_t wide;
+    uint8_t wide_positions = 0;
+    unsigned int position = 0;
 #endif
     char *pc;
 
@@ -774,13 +777,15 @@ static void oled_to_lcd_row(int in_row)
     /* Menus use two rows, enlarged whenever the display has room. */
     if (menu_mode && (small || (oled_height == 64)))
         order = DISPLAY_ORDER(DISPLAY_TALL(0), DISPLAY_TALL(1), 7, 7);
-    if ((configured != DORD_default) && normal_mode)
+    if (((uint16_t)configured != DORD_default) && normal_mode)
         order = configured;
 #ifndef MINIMAL_UI
     else if (error_mode)
         order = error_display_order();
     else if (glyphs_mode)
         order = DISPLAY_ORDER(0, 1, 2, 3);
+    if (normal_mode)
+        wide_positions = configured >> 24;
 #endif
 
     for (;;) {
@@ -789,12 +794,16 @@ static void oled_to_lcd_row(int in_row)
         if (i > in_row)
             break;
         order >>= DORD_shift;
+#ifndef MINIMAL_UI
+        position++;
+#endif
     }
 
     /* Remap the row */
     row = map_content_row(order & DORD_row);
 #ifndef MINIMAL_UI
-    wide = large && (lcd_row_columns(row) < lcd_columns);
+    wide = large && (wide_positions ? (wide_positions & m(position))
+                     : (lcd_row_columns(row) < lcd_columns));
 #endif
     pc = (row >= ARRAY_SIZE(text)) ? NULL : text[row];
 #ifndef MINIMAL_UI
