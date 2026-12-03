@@ -127,7 +127,7 @@ For connecting multiple drives, see the details in the specialized adapter board
 
 **The multi firmware:** `alt/multi/flashfloppy-multi-3.44m2.upd` from the zip, as any FlashFloppy update ([Firmware Update](https://github.com/keirf/flashfloppy/wiki/Firmware-Update)): put the only `.upd` file on the USB drive and hold both buttons or press and hold the encoder at power-on. This will install the firmware.
 
-After updating the firmware, perform Factory Reset to enjoy the new capabilities of host auto-detection and UI improvements. Note that most features of the old behavior are still available via the settings in `FF.CFG`, just the new defaults define new improved behavior.
+After updating the firmware, perform **Factory Reset** to enjoy the new capabilities of host auto-detection and UI improvements. Note that most features of the old behavior are still available via the settings in `FF.CFG`, just the new defaults define new improved behavior.
 
 ---------------------------------------------------------------------------------------------------
 ## ffemu
@@ -143,7 +143,7 @@ Usage on Linux, or for an executable run directly from the Windows package:
 **Without an argument, the physical USB drive** attached is taken. `ffemu-shugart` runs the main (Shugart/PC) firmware, `ffemu-apple2` the separate Apple2 one, and `ffemu-multi` the multi one. See [ffemu/README.md](https://github.com/mike-shevchenko/flashfloppy/blob/v3.44m2/ffemu/README.md) for the details.
 
 ---------------------------------------------------------------------------------------------------
-## Selected firmware changes since v3.44m1 (`cbc2ee9`)
+## Most important firmware changes since v3.44m1 (`cbc2ee9`)
 
 - display: Clear write mark when host stops writing
 - display: Fix: keep Apple2 write mark lit while WRQ is asserted
