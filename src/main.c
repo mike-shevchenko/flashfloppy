@@ -1495,17 +1495,17 @@ static unsigned int display_order_row(char c)
     return 7;
 }
 
-/* A display-order value: the order, and through @wide the rows that are
- * double width as well. */
-static uint16_t parse_display_order(const char *p, uint8_t *wide)
+/* A display-order value in the low 16 bits, its wide content mask in the next
+ * 8, and the wide position mask in the highest 4. */
+static uint32_t parse_display_order(const char *p)
 {
     int sh = 0;
-    uint16_t order = 0;
+    uint32_t order = 0;
     unsigned int row;
-
 #ifndef MINIMAL_UI
-    *wide = 0;
+    uint16_t wide = 0;
 #endif
+
     if (!strcmp(p, "default"))
         return DORD_default;
 
@@ -1515,8 +1515,10 @@ static uint16_t parse_display_order(const char *p, uint8_t *wide)
         if ((p[1] == 'd') || (p[1] == 'w'))
             order |= DORD_double << sh;
 #ifndef MINIMAL_UI
-        if (p[1] == 'w')
-            *wide |= 1 << row;
+        if (p[1] == 'w') {
+            wide |= 1 << row;
+            wide |= 1 << (8 + sh / DORD_shift);
+        }
 #endif
         sh += DORD_shift;
         if ((p = strchr(p, ',')) == NULL)
@@ -1527,7 +1529,11 @@ static uint16_t parse_display_order(const char *p, uint8_t *wide)
     if (sh < 16)
         order |= 0x7777 << sh;
 
-    return order;
+#ifndef MINIMAL_UI
+    return (order & 0xffff) | ((uint32_t)wide << 16);
+#else
+    return order & 0xffff;
+#endif
 }
 
 /* Ends the item that starts at @p at the next @sep, or at the end of the
@@ -1852,30 +1858,31 @@ static void read_ff_cfg(void)
             break;
 
         case FFCFG_display_order: {
-            uint8_t wide;
+            uint32_t v = parse_display_order(opts.arg);
 
-            ff_cfg.display_order = parse_display_order(opts.arg, &wide);
+            ff_cfg.display_order = v;
 #ifndef MINIMAL_UI
-            ff_cfg.display_order_wide = wide;
+            ff_cfg.display_order_wide = v >> 16;
+            ff_cfg.display_order_wide_pos = v >> 24;
 #endif
             break;
         }
 
         case FFCFG_selector_display_order: {
-            uint8_t wide;
+            uint32_t v = parse_display_order(opts.arg);
 
-            ff_cfg.selector_display_order = parse_display_order(opts.arg, &wide);
+            ff_cfg.selector_display_order = v;
 #ifndef MINIMAL_UI
-            ff_cfg.selector_display_order_wide = wide;
+            ff_cfg.selector_display_order_wide = v >> 16;
+            ff_cfg.selector_display_order_wide_pos = v >> 24;
 #endif
             break;
         }
 
-        case FFCFG_osd_display_order: {
-            uint8_t wide; /* FF OSD draws no row wide */
-            ff_cfg.osd_display_order = parse_display_order(opts.arg, &wide);
+        case FFCFG_osd_display_order:
+            /* FF OSD draws no row wide. */
+            ff_cfg.osd_display_order = parse_display_order(opts.arg);
             break;
-        }
 
         case FFCFG_osd_columns:
             ff_cfg.osd_columns = strtol(opts.arg, NULL, 10);

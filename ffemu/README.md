@@ -13,7 +13,7 @@ signals that select the drive and move its head, so that the track display can
 be watched as a computer would drive it. An image can be selected and is
 opened, so a bad image is reported as on the device, but no data flows.
 
-Written with the help of Claude.
+Written with the help of Claude and Kimi AI.
 
 ## Building
 
@@ -181,13 +181,13 @@ changes it in `FF.CFG` on the drive as well when the file sets it, for a drive
 made from a directory or a mounted disk (an image's `FF.CFG` cannot be changed,
 and the dialog warns that it will override the flash on the next boot), and
 when `display-type` is changed in the Flash mem dialog, it offers to fit the
-display that suits it. Before the power cycle that brings in a display or flash
-changed in those dialogs, ffemu checks that `display-order` fills the display
-exactly, as the firmware lays it out by `display-type`: on an OLED its rows of
-16 pixels, of which a double one, `d` or `w`, takes two, and on an LCD its
-rows, which show the first entries alone; if it gives more or fewer, ffemu
-offers to reset it to `default`, in `FF.CFG` on the drive as well when the file
-sets it, warning as above for an image. When the firmware drives another
+display that suits it.
+
+Before the power cycle that brings in a display or flash changed in those dialogs, ffemu checks that `display-order` fills the display exactly. With a 16-row font an OLED has room for two text rows on 128x32 and four on 128x64; an 8-row font gives four rows on either panel. A `d` or `w` entry takes two of those rows except on 128x64 with an 8-row font, where every entry takes one because its single-height rows are already drawn double height. An LCD shows only the first entries, up to its number of rows. If the order gives more rows, ffemu offers to reset it to `default`, in `FF.CFG` on the drive as well when the file sets it, warning as above for an image. If it gives fewer rows on an OLED, ffemu only warns, naming the display size, font and row counts, and leaves the order unchanged.
+
+On an OLED, `oled-font = auto` chooses 7x8 on 128x32 and 6x16 on 128x64. The default `display-order` is `N,S` with a 16-row font and `Zw,Nw` with an 8-row font on 128x32, or `D,Nw,S` and `Dw,Nw,Sd,Iw` respectively on 128x64.
+
+When the firmware drives another
 display than the one fitted, for instance because `FF.CFG` on the drive says
 so, the display's frame shows "display type mismatch". The firmware finds an
 LED display only when `display-type` is `auto`, so fitting one offers to set
@@ -232,15 +232,7 @@ display". A change restarts the device. Reading from that I2C leaves no trace
 that the model could see, so every byte of a read is its last: the driver's one
 read of more than a byte, its probe of an SH1106, takes the last.
 
-The dialog's button `Save recommended FF.CFG` writes `FF.CFG` as the Flash mem
-dialog's Save buttons do, asking first for a drive made from an image, with the
-options recommended for the display chosen that differ from the defaults:
-`display-type` where the default does not suit the display, `show-filename-ext
-= auto`, `show-tracks-short = yes`, `show-slot-count = yes` and
-`show-dir-slash = yes`, and on an OLED `display-scroll-by-pixel = yes`,
-a `display-order` with the name double width, `Cw` on a 128x32 panel and
-`D,Nw,S` on a 128x64, and `display-error-wide = yes` for the error screen's
-rows; none of them applies to a 7-segment display.
+The dialog's button `Save recommended FF.CFG` writes `FF.CFG` as the Flash mem dialog's Save buttons do, asking first for a drive made from an image, with the options recommended for the display chosen that differ from the defaults: `display-type` where the default does not suit the display, `show-filename-ext = auto`, `show-tracks-short = yes`, `show-slot-count = yes` and `show-dir-slash = yes`, and on an OLED `display-scroll-by-pixel = yes`, `oled-font = auto`, `display-order = default` and `display-error-wide = yes`; none of them applies to a 7-segment display.
 
 FF OSD, the on-screen display that shares the I2C bus at 0x10 and shows the
 display's text over the host computer's video, is fitted beside an OLED or an
@@ -352,22 +344,9 @@ The write signal comes with no data, which ffemu does not emulate: the firmware
 shows a write in progress on its display as the device does, and the write
 brings nothing to the image.
 
-In `ffemu-multi`, the Externals dialog (key `8`) chooses the FDD type between
-the two as well, and power-cycles the device for a change, since the firmware
-detects the type as it boots: it is on an Apple2 if at least three of the four
-phases are held low, as an Apple2 does at power-on, for at least a quarter of
-its 200 ms "5v settle" delay. The type is kept in the settings as `fdd-type`.
-In `ffemu-shugart` and `ffemu-apple2` the firmware has no such choice, so the
-dialog does not offer it, and the type is always Shugart or always Apple2.
+In `ffemu-multi`, the Externals dialog (key `8`) chooses the FDD type between the two as well, and power-cycles the device for a change. The type is kept in the settings as `fdd-type`. Separately, the firmware's `interface` option controls host detection. Its multi-firmware default, `auto`, samples the phase inputs during the 200 ms power-on settling delay, detecting Apple2 when no more than one phase is active in at least a quarter of the samples; without Apple2 it falls back to `ibmpc` on STM32F105/AT32F415 or to JC on AT32F435. `interface = apple2` forces Apple2 without detection, `interface = jc` detects Apple2 before following the jumper, and a fixed non-Apple2 interface disables detection. In `ffemu-shugart` and `ffemu-apple2` the firmware has no such choice, so the dialog does not offer it, and the type is always Shugart or always Apple2. If the selected type is Apple2 but the firmware detects Shugart, a dialog asks whether to reset the stepper phases and restart: Yes does both, while No leaves the phases and the current firmware mode unchanged.
 
-The Apple2 type drives the phases as a "universal" cable does, one that serves
-the stock Apple2 firmware, Oleg Odintsov's Gotek firmware 307 for the Agat (the
-gotek-sa390 project of https://svn.code.sf.net/p/agat-hardware/code) and this
-one alike: at the MCU, PH0 on PA10, PH1 on PA9 and on pin 32 at the same time,
-PH2 and PH3 on the DIR and STEP pins. That is hard-coded: ffemu is for the user
-interface, not for trying wirings, so the firmware's second pin set, PH1 on pin
-32 alone, is never what it sees, and the standard set always wins its boot-time
-detection.
+The Apple2 type drives the phases as a "universal" cable does, one that serves the stock Apple2 firmware, Oleg Odintsov's Gotek firmware 307 for the Agat (the gotek-sa390 project of https://svn.code.sf.net/p/agat-hardware/code) and this one alike: at the MCU, PH0 on PA10, PH1 on PA9 and on pin 32 at the same time, PH2 and PH3 on the DIR and STEP pins. That is hard-coded: ffemu is for the user interface, not for trying wirings. In the multi firmware, `apple2-fw307-wiring-support = yes`, the default, ANDs corresponding active-high inputs of the standard and fw307 wirings, accepting either or both; `no` uses the standard inputs alone so that HDSEL on pin 32 cannot suppress PH1.
 
 `=` also works as `+`, and `/` as `\`, which is the key that types it on a
 Russian layout, as do the keys of `[`, `]` and `;`. The drive selected or
@@ -408,16 +387,7 @@ to the peripherals' next deadline. An idle firmware runs some 100 times as
 fast as real time in MSYS2 and 400 times on Linux, a loop that waits for a
 button some 60 and 100 times. The TUI always runs on the host's clock.
 
-The firmware's console output (normally available in debug builds on the
-Gotek's UART pins) is shown in the Console pane at the bottom, among ffemu's
-own lines, which start with `ffemu:`, and also written to
-`${XDG_STATE_HOME:-~/.local/state}/ffemu-shugart/console.log`, in
-`ffemu-apple2/` and `ffemu-multi/` for the other two programs (all file paths
-are shown at the bottom of the respective panes). The file is recreated on
-every start and power cycle; the previous one is kept as `console.bak`,
-replacing the one before it. A reset that the firmware does by itself is no
-power cycle: the file and the pane go on after a green line
-`======= Firmware reset =======`.
+The firmware's console output (normally available in debug builds on the Gotek's UART pins) is shown in the Console pane at the bottom, among ffemu's own lines, which start with `ffemu:`, and also written to `${XDG_STATE_HOME:-~/.local/state}/ffemu-shugart/console.log`, in `ffemu-apple2/`, `ffemu-multi/` and `ffemu-minimal-ui/` for the other programs (all file paths are shown at the bottom of the respective panes). The file is recreated on every start and power cycle; the previous one is kept as `console.bak`, replacing the one before it. A reset that the firmware does by itself is no power cycle: the file and the pane go on after a green line `======= Firmware reset =======`.
 
 A fault, such as a write through a bad pointer, ends ffemu with a report on
 standard error and at the end of the console log: the signal, the thread
@@ -438,13 +408,7 @@ test the report.
 
 ## Settings
 
-The ffemu app settings (not to be confused with the Gotek settings in the flash
-memory or on the USB drive's `FF.CFG`) are stored in a file:
-`${XDG_CONFIG_HOME:-~/.config}/ffemu-shugart/ffemurc`, in `ffemu-apple2/` and
-`ffemu-multi/` for the other two programs, holds `name = value` lines; a `#`
-starts a comment line. ffemu writes it with the defaults, and a comment on each
-setting, when it does not exist, and writes a setting changed from the keyboard
-back into it, keeping the other lines as they are.
+The ffemu app settings (not to be confused with the Gotek settings in the flash memory or on the USB drive's `FF.CFG`) are stored in a file: `${XDG_CONFIG_HOME:-~/.config}/ffemu-shugart/ffemurc`, in `ffemu-apple2/`, `ffemu-multi/` and `ffemu-minimal-ui/` for the other programs, holds `name = value` lines; a `#` starts a comment line. ffemu writes it with the defaults, and a comment on each setting, when it does not exist, and writes a setting changed from the keyboard back into it, keeping the other lines as they are.
 
 When ffemu has written the file anew and runs in a terminal, it first says
 where it runs, which file it wrote, where the console log goes and which folder

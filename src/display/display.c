@@ -11,20 +11,19 @@
 
 uint8_t display_type;
 
-uint16_t lcd_display_order(void)
+uint32_t lcd_display_order(void)
 {
-    if ((display_mode == DM_selector)
-        && (ff_cfg.selector_display_order != DORD_default))
-        return ff_cfg.selector_display_order;
-    return ff_cfg.display_order;
-}
+    uint16_t order = ff_cfg.display_order;
+    uint16_t wide = ff_cfg.display_order_wide
+        | (ff_cfg.display_order_wide_pos << 8);
 
-uint8_t lcd_display_order_wide(void)
-{
     if ((display_mode == DM_selector)
-        && (ff_cfg.selector_display_order != DORD_default))
-        return ff_cfg.selector_display_order_wide;
-    return ff_cfg.display_order_wide;
+        && (ff_cfg.selector_display_order != DORD_default)) {
+        order = ff_cfg.selector_display_order;
+        wide = ff_cfg.selector_display_order_wide
+            | (ff_cfg.selector_display_order_wide_pos << 8);
+    }
+    return order | ((uint32_t)wide << 16);
 }
 
 void display_init(void)

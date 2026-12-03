@@ -161,7 +161,7 @@ enum {
 static enum {
     DLG_none, DLG_quit, DLG_display, DLG_rows, DLG_flash, DLG_emul,
     DLG_order, DLG_externals, DLG_message, DLG_fdfile, DLG_unpack, DLG_write,
-    DLG_fdhelp, DLG_nr
+    DLG_fdhelp, DLG_phase_reset, DLG_nr
 } dialog;
 /* The message box over a dialog: what it says, and the dialog it returns
  * to when closed. */
@@ -1870,11 +1870,14 @@ static void draw_bars(void)
                  museum_w);
 }
 
+static bool order_warning_only(void);
+
 /* Whether dialog @d takes Y and N for its Yes and No buttons. */
 static bool takes_yes_no(int d)
 {
     return (d == DLG_quit) || (d == DLG_rows) || (d == DLG_emul)
-        || (d == DLG_order) || (d == DLG_fdfile);
+        || ((d == DLG_order) && !order_warning_only()) || (d == DLG_fdfile)
+        || (d == DLG_phase_reset);
 }
 
 /* The bottom line: the keys of the dialog open, or else of ffemu. */
@@ -1887,7 +1890,8 @@ static void draw_key_bar(void)
     pane_right = -1;
     put(LINES - 1, 0, COLS, COLOR_PAIR(CP_bar), "%*s", COLS, "");
     /* In a dialog, the keys that it takes: a box of text only closes. */
-    if ((dialog == DLG_message) || (dialog == DLG_fdhelp)) {
+    if ((dialog == DLG_message) || (dialog == DLG_fdhelp)
+        || ((dialog == DLG_order) && order_warning_only())) {
         x = hotkey(x, "Enter/Esc", "Close");
         if (dialog == DLG_fdhelp)
             x = hotkey(x, "^/v/PgUp/PgDn", "Scroll");
@@ -2824,16 +2828,22 @@ static void draw_emul_dialog(void)
 }
 
 /* The configuration in flash before the power cycle that brings in the
- * display fitted, whose display-order does not fill that display: the order
- * dialog offers to reset it to default. As emu_flash_order_fits() gives
- * them, the rows that it takes and those that the display has, and the
- * display's kind; and what FF.CFG on the drive says about display-order,
- * as for the rows dialog. */
+ * display fitted, whose display-order does not fill that display: too many
+ * rows offer a reset to default, too few only a warning. As
+ * emu_flash_order_fits() gives them, the rows that it takes and those that the
+ * display has, and the display's kind; and what FF.CFG on the drive says about
+ * display-order, as for the rows dialog. */
 static uint8_t order_cfg[256];
-static unsigned int order_taken, order_room;
+static unsigned int order_taken, order_room, order_w;
+static unsigned int order_height, order_font_w, order_font_h;
 static bool order_oled, order_tall, order_small;
 static int order_file;
 static char order_file_value[64];
+
+static bool order_warning_only(void)
+{
+    return order_oled && (order_taken < order_room);
+}
 
 /* display-order's default for an OLED of 64 pixels if @tall, else 32, with a
  * small font if @small; or for an LCD of 4 rows if @tall, else 2. */
@@ -2846,45 +2856,80 @@ static const char *default_order(bool oled, bool tall, bool small)
     return tall ? "D,Nw,S" : "N,S";
 }
 
+static void draw_phase_reset_dialog(void)
+{
+    static const char * const text[] = {
+        "FDD type is Apple2, but the firmware detected Shugart.",
+        "Stepper phases left on caused the mismatch.",
+        "Reset phases and restart?"
+    };
+    int w = 32, y, x;
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(text); i++)
+        if ((int)strlen(text[i]) + 8 > w)
+            w = strlen(text[i]) + 8;
+    dialog_box(w, ARRAY_SIZE(text) + 5, "FDD type", &y, &x);
+    for (i = 0; i < ARRAY_SIZE(text); i++)
+        put(y + 2 + i, x + 4, w - 5, COLOR_PAIR(CP_dialog), "%s", text[i]);
+    button(y + ARRAY_SIZE(text) + 2, x + w / 2 - 12, button_attr(0),
+           "  Yes  ");
+    button(y + ARRAY_SIZE(text) + 2, x + w / 2 + 4, button_attr(1),
+           "  No  ");
+}
+
 static void draw_order_dialog(void)
 {
     char value[64], line[4][160];
-    int w = 32, y, x, h, i, nr = 3;
+    int w = 32, y, x, h, i, nr;
 
     option_value(order_cfg, "display-order", value, sizeof(value));
-    snprintf(line[0], sizeof(line[0]), "Flash mem has display-order = %s.",
-             value);
-    if (order_oled)
-        snprintf(line[1], sizeof(line[1]), "An OLED driven as 128x%u has "
-                 "room for %u rows; this gives %u, d and w ones counting 2.",
-                 (order_room == 4) ? 64 : 32, order_room, order_taken);
-    else if (order_taken > order_room)
-        snprintf(line[1], sizeof(line[1]), "A %u-row LCD shows only the "
-                 "first %u of the %u rows this gives.", order_room,
-                 order_room, order_taken);
-    else
-        snprintf(line[1], sizeof(line[1]), "A %u-row LCD leaves %u of its "
-                 "rows blank with this.", order_room,
-                 order_room - order_taken);
-    snprintf(line[2], sizeof(line[2]), "Reset it to default (%s here)?",
-             default_order(order_oled, order_tall, order_small));
-    if (order_file == ROWS_FILE_writable)
+    if (order_oled) {
+        nr = 2;
+        snprintf(line[0], sizeof(line[0]),
+                 "Warning: display-order = %s occupies %u rows,", value,
+                 order_taken);
+        snprintf(line[1], sizeof(line[1]),
+                 "while the 128x%u display and the chosen font %ux%u provide "
+                 "%u rows.", order_height, order_font_w, order_font_h,
+                 order_room);
+    } else {
+        nr = 2;
+        snprintf(line[0], sizeof(line[0]), "Flash mem has display-order = %s.",
+                 value);
+        if (order_taken > order_room)
+            snprintf(line[1], sizeof(line[1]), "A %u-row LCD shows only the "
+                     "first %u of the %u rows this gives.", order_room,
+                     order_room, order_taken);
+        else
+            snprintf(line[1], sizeof(line[1]), "A %u-row LCD leaves %u of its "
+                     "rows blank with this.", order_room,
+                     order_room - order_taken);
+    }
+    if (!order_warning_only())
+        snprintf(line[nr++], sizeof(line[0]), "Reset it to default (%s here)?",
+                 default_order(order_oled, order_tall, order_small));
+    if (!order_warning_only() && (order_file == ROWS_FILE_writable))
         snprintf(line[nr++], sizeof(line[0]), "FF.CFG on the drive sets %s "
                  "too: it is changed as well.", order_file_value);
-    else if (order_file == ROWS_FILE_image)
+    else if (!order_warning_only() && (order_file == ROWS_FILE_image))
         snprintf(line[nr++], sizeof(line[0]), "FF.CFG in the drive's image "
-                 "sets %s and will override this on boot.",
-                 order_file_value);
+                 "sets %s and will override this on boot.", order_file_value);
     for (i = 0; i < nr; i++)
         if ((int)strlen(line[i]) + 8 > w)
             w = strlen(line[i]) + 8;
+    order_w = w;
     h = nr + 5;
 
     dialog_box(w, h, "Display order", &y, &x);
     for (i = 0; i < nr; i++)
         put(y + 2 + i, x + 4, w - 5, COLOR_PAIR(CP_dialog), "%s", line[i]);
-    button(y + h - 3, x + w / 2 - 12, button_attr(0), "  Yes  ");
-    button(y + h - 3, x + w / 2 + 4, button_attr(1), "  No  ");
+    if (order_warning_only()) {
+        button(y + h - 3, x + w / 2 - 3, button_attr(0), "  OK  ");
+    } else {
+        button(y + h - 3, x + w / 2 - 12, button_attr(0), "  Yes  ");
+        button(y + h - 3, x + w / 2 + 4, button_attr(1), "  No  ");
+    }
 }
 
 static void draw_dialog(void)
@@ -2932,6 +2977,9 @@ static void draw_dialog(void)
         draw_flash_dialog();
         draw_fdhelp();
         break;
+    case DLG_phase_reset:
+        draw_phase_reset_dialog();
+        break;
     case DLG_message:
         /* Over the dialog it came from. */
         if (msg_return == DLG_flash)
@@ -2947,7 +2995,7 @@ static void draw_dialog(void)
 enum {
     DK_none, DK_taken, DK_quit, DK_display, DK_rows_yes, DK_rows_no,
     DK_emul_yes, DK_emul_no, DK_order_yes, DK_order_no, DK_externals,
-    DK_drive, DK_fdfile_yes, DK_fdfile_no,
+    DK_drive, DK_fdfile_yes, DK_fdfile_no, DK_phase_reset,
     DK_unpack, DK_write, DK_recommend
 };
 
@@ -3092,6 +3140,8 @@ static int dialog_key(int key)
 
     switch (key) {
     case KEY_LEFT: case KEY_RIGHT: case '\t': case KEY_BTAB:
+        if ((dialog == DLG_order) && order_warning_only())
+            return DK_taken;
         dialog_button ^= 1;
         return DK_taken;
     }
@@ -3128,6 +3178,15 @@ static int dialog_key(int key)
         return ((key == '\n') && (dialog_button == 0)) ? done : DK_taken;
     }
 
+    if (dialog == DLG_phase_reset) {
+        int done = ((key == '\n') && (dialog_button == 0))
+            ? DK_phase_reset : DK_taken;
+        if ((key != 27) && (key != '\n'))
+            return DK_taken;
+        dialog = DLG_none;
+        return done;
+    }
+
     /* The rows, emul and order dialogs have no way back: the display or the
      * flash has changed already. */
     if ((dialog == DLG_rows) || (dialog == DLG_emul)
@@ -3141,7 +3200,7 @@ static int dialog_key(int key)
         }
         if (dialog == DLG_order) {
             dialog = DLG_none;
-            return yes ? DK_order_yes : DK_order_no;
+            return (yes && !order_warning_only()) ? DK_order_yes : DK_order_no;
         }
         dialog = DLG_none;
         return yes ? DK_rows_yes : DK_rows_no;
@@ -3306,21 +3365,23 @@ static void drop_sequence(wint_t c)
 }
 
 /* Power-cycles the device, which brings in the display fitted and what flash
- * holds; first, for an OLED or an LCD, asking to reset display-order in
- * flash to default if it does not fill the display exactly. */
+ * holds; first, for an OLED or an LCD, warning if display-order in flash takes
+ * fewer rows than the display has, and offering its default if it takes more. */
 static void restart_display(void)
 {
     uint8_t cfg[256];
-    unsigned int height;
 
     emu_flash_get(order_cfg);
     order_oled = DISP_IS_OLED(config.display);
-    height = order_oled ? DISP_HEIGHT(config.display) : 0;
-    order_tall = order_oled ? (height == 64)
+    order_height = order_oled ? DISP_HEIGHT(config.display) : 0;
+    order_tall = order_oled ? (order_height == 64)
         : (DISP_LCD_ROWS(config.display) == 4);
-    order_small = order_oled && emu_flash_small_font(order_cfg, height);
+    order_small = order_oled && emu_flash_small_font(order_cfg, order_height);
+    if (order_oled)
+        emu_flash_font_size(order_cfg, order_height, &order_font_w,
+                            &order_font_h);
     if (DISP_IS_LED(config.display)
-        || emu_flash_order_fits(order_cfg, order_oled, height, &order_taken,
+        || emu_flash_order_fits(order_cfg, order_oled, order_height, &order_taken,
                                 &order_room))
         leave(KEY_ACT_reset);
     /* FF.CFG on the drive would set it again on the next boot. */
@@ -4669,16 +4730,15 @@ static void check_fdd_type(void)
     emu_fdd_status(&apple2, &cyl, &side, &sel, &image);
     if (!apple2 == (emu_fdd_type != EMU_FDD_TYPE_apple2))
         return;
-    show_message((dialog == DLG_message) ? msg_return : dialog, "FDD type",
-                 apple2 ? "The FDD type is Shugart, but at power-on the "
-                 "firmware took the host for an Apple2 and serves it in "
-                 "Apple2 mode. Power-cycle with Home, the host's signals at "
-                 "rest"
-                 : "The FDD type is Apple2, but at power-on the firmware took "
-                 "the host for a Shugart one and serves it in Shugart mode: "
-                 "the stepper phases left on, as 3 and 0 after a step, held "
-                 "too few of its inputs low. Release them with \\ and "
-                 "power-cycle with Home");
+    if (apple2) {
+        show_message((dialog == DLG_message) ? msg_return : dialog, "FDD type",
+                     "The FDD type is Shugart, but at power-on the firmware "
+                     "took the host for an Apple2 and serves it in Apple2 "
+                     "mode. Power-cycle with Home, the host's signals at rest");
+    } else {
+        dialog = DLG_phase_reset;
+        dialog_button = 0;
+    }
 }
 
 static void draw_fdfile_dialog(void)
@@ -5722,6 +5782,9 @@ static void handle_key(int key)
     }
     case DK_order_no:
         leave(KEY_ACT_reset);
+    case DK_phase_reset:
+        ui_fdd_action(FDD_ACT_release);
+        leave(KEY_ACT_reset);
     case DK_externals:
         /* The drive's settings first: the new type restarts the device. */
         ui_usb_set_drive(dialog_usb_fat == 1, dialog_usb_sfn,
@@ -6168,6 +6231,9 @@ static void check_dialog_states(int d)
     case DLG_order:
         emu_flash_get(order_cfg);
         snprintf(order_file_value, sizeof(order_file_value), "D,Nw,S,I");
+        order_height = 64;
+        order_font_w = 7;
+        order_font_h = 8;
         for (i = 0; i < 8; i++) {
             /* An OLED or an LCD of 2 or 4 rows, given more or fewer. */
             order_oled = i & 1;
@@ -6175,9 +6241,18 @@ static void check_dialog_states(int d)
             order_taken = (i & 4) ? order_room + 2 : order_room - 1;
             for (j = ROWS_FILE_none; j <= ROWS_FILE_image; j++) {
                 order_file = j;
-                check_buttons(d, 2);
+                check_buttons(d, order_warning_only() ? 1 : 2);
+                if ((order_w > 99)
+                    && (probe_nr_found < ARRAY_SIZE(probe_found)))
+                    snprintf(probe_found[probe_nr_found++],
+                             sizeof(probe_found[0]),
+                             "Display order: %u columns wide, more than 99",
+                             order_w);
             }
         }
+        break;
+    case DLG_phase_reset:
+        check_buttons(d, 2);
         break;
     case DLG_message:
         fd_open();
