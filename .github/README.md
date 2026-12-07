@@ -1,6 +1,15 @@
-![ffemu on Ubuntu](https://github.com/mike-shevchenko/flashfloppy/releases/download/ffemu-v1.4/ffemu-ubuntu-screenshot.png?v=1)
+![ffemu on Ubuntu](https://github.com/mike-shevchenko/flashfloppy/releases/download/v3.44m2/ffemu-windows-screenshot.png?v=1)
 
-Firmware for Gotek floppy emulators - **multi-mode for Apple2 / TR-DOS / IBM PC** hosts. Includes **ffemu** - a PC app emulating a Gotek: see how your USB drive will work on a real Gotek.
+Прошивка для эмуляторов дисковода Gotek - **мульти-режим** для компьютеров Apple2 / TR-DOS / IBM PC. Включает **ffemu** - приложение для ПK, эмулирующее Готек: можно изучать настройки Gotek, и видеть, как ваша USB-флешка будет работать в реальном Готеке.
+
+Автор прошивки - Михаил Шевченко, [Кибер-музей, Муром](https://museum.computer)
+
+Firmware for Gotek floppy emulators - **multi-mode for Apple2 / TR-DOS / IBM PC** hosts. Includes **ffemu** - a PC app emulating a Gotek: explore firmware settings, and see how your USB drive will work on a real Gotek.
+
+Firmware author - Mike Shevchenko, [Cyber-museum, Murom](https://museum.computer)
+
+---------------------------------------------------------------------------------------------------
+## Origin
 
 This is a fork of the original [FlashFloppy repo on GitHub](https://github.com/keirf/flashfloppy)
 
@@ -27,7 +36,7 @@ See the **detailed feature list** in the readme of the latest [Release](https://
   - **Both wirings** of the phases are accepted: the standard FlashFloppy/HxC one, and that of Oleg Odintsov's Gotek **firmware 307** for Agat, with phase 1 on pin 32 of the floppy connector (the `gotek-sa390` project of https://svn.code.sf.net/p/agat-hardware/code).
   - **The display shows the stepper phases** beside the track.
   - **Shows the correct track number**, not a half-track as before.
-  - **The Apple2 bootloader for MCU 415/105 as an update file** - for Gotek models like SFRKC30.AT2. 
+  - **The Apple2 bootloader for MCU 415/105 as an update file** - for Gotek models like SFRKC30.AT2.
 
 - Gotek user interface:
   - **Note:** The new recommended display options are now the defaults, but almost all original behavior remains available through settings. So, `Factory Reset` is recommended when installing this firmware after an official one.
