@@ -482,6 +482,56 @@ TEST(apple2_write_nic)
     CHECK_MEM(got, file, 35*16*NIC_REC);
 }
 
+/* Address and data fields remain valid when a copier leaves out all or part
+ * of their epilogues. Bytes not received, including an EB after a following
+ * sync byte, leave the existing epilogue untouched. */
+TEST(apple2_write_short_epilogues)
+{
+    static const char *const names[2] = { "MADEUP.DSK", "MADEUP.NIC" };
+    const uint8_t *expected;
+    uint8_t field[349];
+    uint32_t size;
+    unsigned int i, rec;
+
+    make_nib62();
+    for (i = 0; i < ARRAY_SIZE(names); i++) {
+        drive_reset();
+        set_apple2_mode(TRUE);
+        make_disk(disk, 35);
+        make_track(want, disk, 2, dos_order, 0);
+        rec = 5 * REC_LEN;
+
+        if (i == 0) {
+            memset(got, 0, 35*DSK_TRK);
+            memset(file, 0, 35*DSK_TRK);
+            memcpy(&file[2*DSK_TRK + dos_order[5]*256],
+                   &disk[2*DSK_TRK + dos_order[5]*256], 256);
+            expected = file;
+            size = 35*DSK_TRK;
+        } else {
+            make_nic(got, 35);
+            memset(&got[(2*16 + 5)*NIC_REC + 34], 0, 14);
+            memset(&got[(2*16 + 5)*NIC_REC + 53], 0, 349);
+            got[(2*16 + 5)*NIC_REC + 401] = 0xa5;
+            make_nic(file, 35);
+            memset(&file[(2*16 + 5)*NIC_REC + 45], 0, 3);
+            file[(2*16 + 5)*NIC_REC + 401] = 0xa5;
+            expected = file;
+            size = 35*16*NIC_REC;
+        }
+        drive_add(names[i], got, size);
+        REQUIRE(image_mount(names[i]) == FR_OK);
+        image_write(TRACK(2), (rec + 34) * 8, &want[rec + 34], 11 * 8);
+        memcpy(field, &want[rec + 53], sizeof(field));
+        field[348] = 0xaa;
+        image_write(TRACK(2), (rec + 53) * 8, field, sizeof(field) * 8);
+        image_sync();
+        CHECK_EQ(drive_get(names[i], got, sizeof(got)), size);
+        CHECK_MEM(got, expected, size);
+        CHECK(!log_has("Bad CRC"));
+    }
+}
+
 /* A .nib takes the nibbles of a write where it began, as the controller
  * reads them: eight bits from a 1 bit on, the 0 bits between them
  * dropped. */

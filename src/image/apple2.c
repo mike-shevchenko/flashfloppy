@@ -409,6 +409,16 @@ static void dsk_put_sector(struct image *im, uint8_t *buf, const uint8_t *nib,
  * .nic blocks they belong to, or each data field into its sector of a sector
  * image: an address field names its sector, and a data field follows its
  * address field, or is the one the write began in. */
+static unsigned int nic_field_len(const uint8_t *nib, unsigned int nr,
+                                  unsigned int content)
+{
+    unsigned int len = content;
+    while ((len < content + 3) && (len < nr)
+           && (nib[len] == DSK_EPILOGUE[len - content]))
+        len++;
+    return len;
+}
+
 static void nic_put_nibbles(struct image *im, const uint8_t *nib,
                             unsigned int nr, uint32_t pos)
 {
@@ -422,14 +432,16 @@ static void nic_put_nibbles(struct image *im, const uint8_t *nib,
             i++;
             continue;
         }
-        if ((nib[i+2] == 0x96) && (i + NIC_ADDR_LEN <= nr)) {
+        /* Some copiers omit all or part of the epilogue. Copy only the
+         * epilogue bytes actually received, leaving the others untouched. */
+        if ((nib[i+2] == 0x96) && (i + NIC_ADDR_LEN - 3 <= nr)) {
             /* The sector is the third pair of the address field. */
             cur = ((nib[i+7] << 1) | 1) & nib[i+8] & (NIC_BLKS_PER_TRK-1);
             off = NIC_ADDR_OFF;
-            len = NIC_ADDR_LEN;
-        } else if ((nib[i+2] == 0xad) && (i + NIC_DATA_LEN <= nr)) {
+            len = nic_field_len(nib + i, nr - i, NIC_ADDR_LEN - 3);
+        } else if ((nib[i+2] == 0xad) && (i + NIC_DATA_LEN - 3 <= nr)) {
             off = NIC_DATA_OFF;
-            len = NIC_DATA_LEN;
+            len = nic_field_len(nib + i, nr - i, NIC_DATA_LEN - 3);
         } else {
             i++;
             continue;
