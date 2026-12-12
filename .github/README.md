@@ -147,6 +147,8 @@ For connecting multiple drives, see the specialized adapter board [agat-disk-hub
 
 **The multi firmware:** `alt/multi/flashfloppy-multi-3.44m2.upd` from the zip, as any FlashFloppy update ([Firmware Update](https://github.com/keirf/flashfloppy/wiki/Firmware-Update)): put the only `.upd` file on the USB drive and hold both buttons or press and hold the encoder at power-on. This will install the firmware.
 
+If the currently installed firmware supports one-shot update requests, an empty `FF_UPD.FLG` beside the `.upd` starts the update after a power cycle instead. The firmware deletes the flag before entering the bootloader, so the request happens only once.
+
 After updating the firmware, perform Factory Reset to enjoy the new capabilities of host auto-detection and UI improvements. Note that most features of the old behavior are still available via the settings in `FF.CFG`, just the new defaults define new improved behavior.
 
 ---------------------------------------------------------------------------------------------------
