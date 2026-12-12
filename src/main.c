@@ -3368,6 +3368,10 @@ int main(void)
             check_buttons();
             usbh_msc_process();
         }
+        if (f_unlink("FF_UPDATE.FLG") == FR_OK) {
+            printk("Firmware update requested by FF_UPDATE.FLG\n");
+            update_firmware();
+        }
         usbh_msc_buffer_set((void *)0xdeadbeef);
 
         fres = F_call_cancellable(floppy_main, NULL);

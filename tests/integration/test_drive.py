@@ -27,6 +27,19 @@ class Drive(fr.Case, unittest.TestCase):
         self.assertEqual(r.files, {"IMAGE_A.CFG": b""}, r.report())
         self.assertIn("USB drive's writes go to ", r.stdout, r.report())
 
+    def test_update_flag(self):
+        """FF_UPDATE.FLG requests one update and is gone before the reset."""
+        with tempfile.TemporaryDirectory(prefix="ffemu-test-state-") as state:
+            r = fr.run("ffemu", ["sleep 6000"] + MOUNT,
+                       files=dict(PC, **{"FF_UPDATE.FLG": b""}), state=state)
+            with open(os.path.join(
+                    state, "ffemu-shugart", "console.log"), encoding="utf-8") as f:
+                console = f.read()
+        self.assertWaits(r, 1)
+        self.assertEqual(console.count("Firmware update requested"), 1,
+                         r.report())
+        self.assertNotIn("FF_UPDATE.FLG", r.files, r.report())
+
     def test_fat16(self):
         """On a FAT16 drive, whose root folder has a place of its own."""
         r = fr.run("ffemu", MOUNT + EJECT + ["status"],
