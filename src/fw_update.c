@@ -379,14 +379,14 @@ int main(void)
 {
     char msg[20];
     FRESULT fres;
-    bool_t update_requested;
+    bool_t update_requested, from_firmware;
 
     /* Relocate DATA. Initialise BSS. */
     if (&_sdat[0] != &_ldat[0])
         memcpy(_sdat, _ldat, _edat-_sdat);
     memset(_sbss, 0, _ebss-_sbss);
 
-    update_requested = fw_update_requested();
+    from_firmware = update_requested = fw_update_requested();
 
     if (main_fw_requested() && !update_requested) {
         /* Check for, and jump to, the main firmware. */
@@ -440,8 +440,9 @@ int main(void)
     usbh_msc_init();
     usbh_msc_buffer_set(USBH_Cfg_Rx_Buffer);
 
-    /* Wait for buttons to be pressed. */
-    wait_buttons(LOW);
+    /* A firmware request needs no initial button press. */
+    if (!from_firmware)
+        wait_buttons(LOW);
 
     /* Wait for buttons to be released. */
     wait_buttons(HIGH);
