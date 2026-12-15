@@ -43,10 +43,10 @@ SECTIONS
   .bss : {
     . = ALIGN(8);
     _irq_stackbottom = .;
-    . = . + 512;
+    . = . + 1024;
     _irq_stacktop = .;
     _thread_stackbottom = .;
-    . = . + 1024;
+    . = . + 2048;
     _thread_stacktop = .;
     _sbss = .;
     *(.bss)
