@@ -228,6 +228,8 @@ static void fdd_pins(uint32_t *pa, uint32_t *pb)
         *pa &= ~m(PA_SEL0);
     if (in & EMU_FDD_WRITE)
         *pb &= ~m(PB_WGATE);
+    if (in & EMU_FDD_MOTOR)
+        *pb &= ~(m(PB_MOTOR) | m(PB_MOTOR2));
     if (emu_fdd_type == EMU_FDD_TYPE_apple2) {
         /* The stepper phases, unlike the drive enable, are active high.
          * Phase 1 goes to PA9 and to pin 32, SIDE, alike: the wiring of a
