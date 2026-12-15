@@ -111,6 +111,17 @@ struct hfe_image {
         uint16_t off, len;
         bool_t dirty;
     } write_batch;
+    uint32_t addr_off[16], data_off[16];
+    bool_t field_map_valid;
+    bool_t shared_map_valid;
+    unsigned int write_sector;
+    struct {
+        uint32_t start;
+        uint32_t bc_start;
+        uint16_t nr;
+        uint8_t acc, nbits;
+        bool_t lost;
+    } a2_write;
 };
 
 struct qd_image {
@@ -188,6 +199,8 @@ struct apple2_image {
     bool_t nic; /* streamed by the sector, as .nic blocks */
     bool_t dsk; /* sectors of 256 bytes, made into .nic blocks */
     const uint8_t *file_sec; /* the file's sector for each physical one */
+    uint16_t addr_off[16], data_off[16];
+    bool_t field_map_valid;
     struct {
         uint32_t start; /* stream bit where the write began */
         uint16_t nr; /* nibbles decoded so far */
@@ -243,7 +256,7 @@ struct image {
         uint32_t bc_end; /* Final bitcell buffer index */
         uint16_t dma_end; /* Final DMA buffer index */
         uint16_t track; /* Track written to */
-    } write[8];
+    } write[64];
     uint16_t wr_cons, wr_bc, wr_prod;
 
     /* Info about current track. */

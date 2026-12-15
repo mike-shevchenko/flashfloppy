@@ -103,6 +103,7 @@ static FATFS fatfs;
 static bool_t mounted;
 /* The sectors of another drive, mounted in place of the one in RAM. */
 static int (*other_read)(void *buf, unsigned long sec, unsigned int count);
+uint32_t drive_read_count;
 
 static void put16(uint8_t *p, unsigned int v)
 {
@@ -371,6 +372,7 @@ static DSTATUS drive_status(BYTE pdrv)
 
 static DRESULT drive_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count)
 {
+    drive_read_count++;
     if (other_read != NULL)
         return (pdrv || other_read(buff, sector, count)) ? RES_ERROR : RES_OK;
     if (pdrv || (sector + count > DRIVE_SECS))
@@ -511,6 +513,7 @@ static int mount_fn(void *arg)
 static FRESULT mount(const char *name, bool_t fast_seek)
 {
     const char *dot = strrchr(name, '.');
+    unsigned int ring_len = (ram_kb >= 64) ? sizeof(ring) : 8*1024;
     unsigned int i;
     FIL f;
     FRESULT fr;
@@ -534,9 +537,9 @@ static FRESULT mount(const char *name, bool_t fast_seek)
 
     memset(im, 0, sizeof(*im));
     im->bufs.write_bc.p = ring;
-    im->bufs.write_bc.len = sizeof(ring);
-    im->bufs.read_bc.p = ring + sizeof(ring)/2;
-    im->bufs.read_bc.len = sizeof(ring)/2;
+    im->bufs.write_bc.len = ring_len;
+    im->bufs.read_bc.p = ring + ring_len/2;
+    im->bufs.read_bc.len = ring_len/2;
     im->bufs.write_data.p = staging;
     im->bufs.write_data.len = sizeof(staging);
     im->bufs.read_data = im->bufs.write_data;

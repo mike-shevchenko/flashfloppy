@@ -22,9 +22,10 @@
  * All of them stream bytes as bit cells, 4us each. A write is decoded back
  * into nibbles the way the controller does it, a nibble being eight bits from
  * a 1 bit on, and the nibbles go into the track once the write is complete:
- * into a .nib track where the write began; into the fixed places of a .nic
- * block, each address or data field found to the sector it belongs to; into
- * the sector of a sector image, each data field decoded.
+ * into a .nib field at its mapped place, or where the write began when the
+ * track has no standard field map; into the fixed places of a .nic block,
+ * each address or data field found to the sector it belongs to; into the
+ * sector of a sector image, each data field decoded.
  *
  * After the .nib handler of Oleg Odintsov's Gotek firmware 307 for the Agat,
  * the gotek-sa390 project of https://svn.code.sf.net/p/agat-hardware/code
@@ -145,10 +146,61 @@ const struct image_handler *a2dsk_open(struct image *im)
     return &a2dsk_image_handler;
 }
 
+#define NIB_NO_FIELD 0xffff
+
 static void nib_seek_track(struct image *im, uint16_t track)
 {
     im->a2.trk_off = (uint32_t)track * im->a2.trk_len;
     im->cur_track = track;
+    im->a2.field_map_valid = FALSE;
+}
+
+static void nib_map_track(struct image *im)
+{
+    uint8_t *buf = (uint8_t *)im->bufs.write_data.p + STAGE_BLK;
+    unsigned int chunk, i, sec;
+    int cur = -1, address = -1;
+    uint8_t odd = 0;
+
+    for (sec = 0; sec < 16; sec++)
+        im->a2.addr_off[sec] = im->a2.data_off[sec] = NIB_NO_FIELD;
+    im->a2.field_map_valid = FALSE;
+
+    buf[0] = buf[1] = 0;
+    for (chunk = 0; chunk < TRK_LEN / 512; chunk++) {
+        F_lseek(&im->fp, im->a2.trk_off + chunk * 512);
+        F_read(&im->fp, buf + 2, 512, NULL);
+        for (i = 2; i < 514; i++) {
+            unsigned int pos = chunk * 512 + i - 2;
+            uint8_t byte = buf[i];
+
+            if ((address >= 0) && (pos == (unsigned int)address + 7))
+                odd = byte;
+            if ((address >= 0) && (pos == (unsigned int)address + 8)) {
+                cur = ((odd << 1) | 1) & byte & 15;
+                if (im->a2.addr_off[cur] == NIB_NO_FIELD)
+                    im->a2.addr_off[cur] = address;
+                address = -1;
+            }
+            if ((buf[i-2] != 0xd5) || (buf[i-1] != 0xaa))
+                continue;
+            if (byte == 0x96) {
+                address = pos - 2;
+            } else if ((byte == 0xad) && (cur >= 0)
+                       && (im->a2.data_off[cur] == NIB_NO_FIELD)) {
+                im->a2.data_off[cur] = pos - 2;
+            }
+        }
+        buf[0] = buf[512];
+        buf[1] = buf[513];
+    }
+
+    for (sec = 0; sec < 16; sec++) {
+        if ((im->a2.addr_off[sec] == NIB_NO_FIELD)
+            || (im->a2.data_off[sec] == NIB_NO_FIELD))
+            return;
+    }
+    im->a2.field_map_valid = TRUE;
 }
 
 static void nib_setup_track(
@@ -188,6 +240,8 @@ static void nib_setup_track(
         bc->cons = im->cur_bc - pos * 8;
     } else {
         /* Write mode: the nibbles are collected first. */
+        if (!im->a2.nic && !im->a2.field_map_valid)
+            nib_map_track(im);
         im->a2.write.start = im->cur_bc;
         im->a2.write.nr = 0;
         im->a2.write.acc = im->a2.write.nbits = 0;
@@ -405,10 +459,9 @@ static void dsk_put_sector(struct image *im, uint8_t *buf, const uint8_t *nib,
     F_write(&im->fp, buf, 256, NULL);
 }
 
-/* Puts the @nr nibbles of the write that began at stream byte @pos into the
- * .nic blocks they belong to, or each data field into its sector of a sector
- * image: an address field names its sector, and a data field follows its
- * address field, or is the one the write began in. */
+/* Puts fields into their .nic blocks or mapped .nib positions, and decodes
+ * data fields into a sector image: an address field names its sector, and a
+ * data field follows its address field, or is the one the write began in. */
 static unsigned int nic_field_len(const uint8_t *nib, unsigned int nr,
                                   unsigned int content)
 {
@@ -419,11 +472,30 @@ static unsigned int nic_field_len(const uint8_t *nib, unsigned int nr,
     return len;
 }
 
+static unsigned int nib_data_sector(struct image *im, uint32_t pos)
+{
+    unsigned int best = ~0u, distance = 64, sec;
+
+    for (sec = 0; sec < 16; sec++) {
+        uint32_t off = im->a2.data_off[sec], delta;
+        if (off == NIB_NO_FIELD)
+            continue;
+        delta = (off > pos) ? off - pos : pos - off;
+        if (delta < distance) {
+            best = sec;
+            distance = delta;
+        }
+    }
+    return best;
+}
+
 static void nic_put_nibbles(struct image *im, const uint8_t *nib,
                             unsigned int nr, uint32_t pos)
 {
     uint8_t *blk = (uint8_t *)im->bufs.write_data.p + STAGE_BLK;
-    unsigned int cur = pos / NIC_BLK_DATA, loaded = ~0u, i = 0;
+    unsigned int loaded = ~0u, i = 0;
+    unsigned int cur = im->a2.nic ? pos / NIC_BLK_DATA
+        : nib_data_sector(im, pos);
     unsigned int off, len;
     bool_t dirty = FALSE;
 
@@ -449,7 +521,7 @@ static void nic_put_nibbles(struct image *im, const uint8_t *nib,
         if (im->a2.dsk) {
             if (off == NIC_DATA_OFF)
                 dsk_put_sector(im, blk, &nib[i+3], cur);
-        } else {
+        } else if (im->a2.nic) {
             if (loaded != cur) {
                 if (dirty) {
                     F_lseek(&im->fp, im->a2.trk_off + loaded * NIC_BLK_LEN);
@@ -462,6 +534,20 @@ static void nic_put_nibbles(struct image *im, const uint8_t *nib,
             }
             memcpy(blk + off, nib + i, len);
             dirty = TRUE;
+        } else {
+            uint32_t file_off;
+            if (cur >= 16) {
+                i++;
+                continue;
+            }
+            file_off = (off == NIC_ADDR_OFF) ? im->a2.addr_off[cur]
+                : im->a2.data_off[cur];
+            if (file_off == NIB_NO_FIELD) {
+                i++;
+                continue;
+            }
+            F_lseek(&im->fp, im->a2.trk_off + file_off);
+            F_write(&im->fp, nib + i, len, NULL);
         }
         i += len;
     }
@@ -511,12 +597,13 @@ static bool_t nib_write_track(struct image *im)
     if (!flush)
         return FALSE;
 
-    if (im->a2.write.lost)
-        printk("*** Write overflow, %u kept\n", im->a2.write.nr);
-    if (im->a2.nic)
+    if (im->a2.nic) {
         nic_put_nibbles(im, nib, im->a2.write.nr, im->a2.write.start / 8);
-    else
+    } else if (im->a2.field_map_valid) {
+        nic_put_nibbles(im, nib, im->a2.write.nr, im->a2.write.start / 8);
+    } else {
         nib_put_nibbles(im, nib, im->a2.write.nr, im->a2.write.start / 8);
+    }
 
     return TRUE;
 }

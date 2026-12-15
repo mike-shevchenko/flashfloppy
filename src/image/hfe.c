@@ -72,6 +72,9 @@ enum {
 };
 
 static void hfe_seek_track(struct image *im, uint16_t track);
+#if TARGET_SUPPORTS_APPLE2
+static void hfe_share_map(struct image *im);
+#endif
 
 static const struct image_handler hfe_image_handler;
 
@@ -147,6 +150,10 @@ const struct image_handler *hfe_open(struct image *im)
         }
     }
 
+#if TARGET_SUPPORTS_APPLE2
+    if (apple2_mode && !im->hfe.is_v3 && (im->bufs.write_bc.len <= 8*1024))
+        hfe_share_map(im);
+#endif
     return &hfe_image_handler;
 }
 
@@ -174,7 +181,120 @@ static void hfe_seek_track(struct image *im, uint16_t track)
     }
 
     im->cur_track = track;
+    im->hfe.field_map_valid = im->hfe.shared_map_valid;
 }
+
+#if TARGET_SUPPORTS_APPLE2
+#define HFE_NO_FIELD (~0u)
+
+static void hfe_map_track(struct image *im)
+{
+    uint8_t *buf = (uint8_t *)im->bufs.write_data.p;
+    unsigned int sec, off;
+    uint32_t nib_count = 0, address_cell = 0, address_nibbles = 0;
+    int cur = -1;
+    bool_t have_address = FALSE;
+    uint8_t acc = 0, nbits = 0, odd = 0, prev0 = 0, prev1 = 0;
+
+    for (sec = 0; sec < 16; sec++)
+        im->hfe.addr_off[sec] = im->hfe.data_off[sec] = HFE_NO_FIELD;
+    im->hfe.field_map_valid = FALSE;
+    im->hfe.write_sector = HFE_NO_FIELD;
+
+    for (off = 0; off < im->hfe.trk_len;) {
+        /* Keep the volume cache above the first 4 KB intact. */
+        unsigned int nr_blocks = min_t(unsigned int,
+            im->bufs.write_data.len / 512, 8);
+        unsigned int block;
+
+        nr_blocks = min_t(unsigned int, nr_blocks,
+            (im->hfe.trk_len - off + 255) / 256);
+
+        F_lseek(&im->fp, im->hfe.trk_off * 512 + off * 2);
+        F_read(&im->fp, buf, nr_blocks * 512, NULL);
+        for (block = 0; block < nr_blocks; block++) {
+            unsigned int nr = min_t(unsigned int, 256, im->hfe.trk_len - off);
+            unsigned int i, j;
+            const uint8_t *cells = buf + block * 512
+                + (im->cur_track & 1) * 256;
+
+            for (i = 0; i < nr; i++) {
+                for (j = 0; j < 4; j++) {
+                    uint32_t cell = (off + i) * 8 + j * 2;
+                    uint8_t pair = (cells[i] >> (j * 2)) & 3;
+                    uint8_t bit = pair != 0;
+
+                    if (!nbits && !bit)
+                        continue;
+                    acc = (acc << 1) | bit;
+                    if (++nbits < 8)
+                        continue;
+                    if (have_address && (nib_count == address_nibbles + 5))
+                        odd = acc;
+                    if (have_address && (nib_count == address_nibbles + 6)) {
+                        cur = ((odd << 1) | 1) & acc & 15;
+                        if (im->hfe.addr_off[cur] == HFE_NO_FIELD)
+                            im->hfe.addr_off[cur] = address_cell;
+                        have_address = FALSE;
+                    }
+                    if ((prev0 == 0xd5) && (prev1 == 0xaa)) {
+                        if (acc == 0x96) {
+                            address_cell = cell - 46;
+                            address_nibbles = nib_count;
+                            have_address = TRUE;
+                        } else if ((acc == 0xad) && (cur >= 0)
+                                   && (im->hfe.data_off[cur] == HFE_NO_FIELD)) {
+                            im->hfe.data_off[cur] = cell - 46;
+                        }
+                    }
+                    prev0 = prev1;
+                    prev1 = acc;
+                    nib_count++;
+                    acc = nbits = 0;
+                }
+            }
+            }
+            off += nr;
+        }
+    }
+
+    for (sec = 0; sec < 16; sec++) {
+        if ((im->hfe.addr_off[sec] == HFE_NO_FIELD)
+            || (im->hfe.data_off[sec] == HFE_NO_FIELD))
+            return;
+    }
+    im->hfe.field_map_valid = TRUE;
+}
+
+static void hfe_share_map(struct image *im)
+{
+    static uint32_t addr[16], data[16];
+    unsigned int track;
+    bool_t same = TRUE;
+
+    hfe_map_track(im);
+    if (!im->hfe.field_map_valid)
+        return;
+    memcpy(addr, im->hfe.addr_off, sizeof(addr));
+    memcpy(data, im->hfe.data_off, sizeof(data));
+    for (track = 1; track < im->nr_cyls; track++) {
+        hfe_seek_track(im, track * 2);
+        hfe_map_track(im);
+        if (!im->hfe.field_map_valid
+            || memcmp(addr, im->hfe.addr_off, sizeof(addr))
+            || memcmp(data, im->hfe.data_off, sizeof(data))) {
+            same = FALSE;
+            break;
+        }
+    }
+    if (same) {
+        memcpy(im->hfe.addr_off, addr, sizeof(addr));
+        memcpy(im->hfe.data_off, data, sizeof(data));
+        im->hfe.shared_map_valid = TRUE;
+    }
+    hfe_seek_track(im, 0);
+}
+#endif
 
 static void hfe_setup_track(
     struct image *im, uint16_t track, uint32_t *start_pos)
@@ -211,6 +331,10 @@ static void hfe_setup_track(
     if (start_pos) {
         /* Read mode. */
         im->hfe.trk_pos = (im->cur_bc/8) & ~255;
+#if TARGET_SUPPORTS_APPLE2
+        if (apple2_mode && !im->hfe.is_v3 && !im->hfe.field_map_valid)
+            hfe_map_track(im);
+#endif
         image_read_track(im);
         bc->cons = im->cur_bc & 2047;
     } else {
@@ -227,6 +351,17 @@ static void hfe_setup_track(
         im->hfe.write.wrapped = FALSE;
         im->hfe.write_batch.len = 0;
         im->hfe.write_batch.dirty = FALSE;
+#if TARGET_SUPPORTS_APPLE2
+        if (apple2_mode) {
+            if (!im->hfe.is_v3 && !im->hfe.field_map_valid)
+                hfe_map_track(im);
+            im->hfe.a2_write.start = im->cur_bc;
+            im->hfe.a2_write.bc_start = im->bufs.write_bc.cons;
+            im->hfe.a2_write.nr = 0;
+            im->hfe.a2_write.acc = im->hfe.a2_write.nbits = 0;
+            im->hfe.a2_write.lost = FALSE;
+        }
+#endif
     }
 }
 
@@ -368,7 +503,167 @@ out:
     return nr - todo;
 }
 
-static bool_t hfe_write_track(struct image *im)
+#if TARGET_SUPPORTS_APPLE2
+#define HFE_NIB_OFF 512
+#define HFE_NIB_MAX (4*1024 - HFE_NIB_OFF)
+
+static unsigned int hfe_field_len(const uint8_t *nib, unsigned int nr,
+                                  unsigned int content)
+{
+    static const uint8_t epilogue[3] = { 0xde, 0xaa, 0xeb };
+    unsigned int len = content;
+
+    while ((len < content + 3) && (len < nr)
+           && (nib[len] == epilogue[len - content]))
+        len++;
+    return len;
+}
+
+static unsigned int hfe_data_sector(struct image *im, uint32_t pos)
+{
+    unsigned int best = ~0u, distance = 512, sec;
+
+    for (sec = 0; sec < 16; sec++) {
+        uint32_t off = im->hfe.data_off[sec], delta;
+        if (off == HFE_NO_FIELD)
+            continue;
+        delta = (off > pos) ? off - pos : pos - off;
+        if (delta < distance) {
+            best = sec;
+            distance = delta;
+        }
+    }
+    return best;
+}
+
+static void hfe_put_field(struct image *im, uint32_t cell_off,
+                          const uint8_t *nib, unsigned int nr)
+{
+    uint8_t *out = (uint8_t *)im->bufs.write_data.p;
+    uint32_t off = cell_off / 8;
+
+    ASSERT(!(cell_off & 1));
+    while (nr) {
+        unsigned int count = min_t(unsigned int, nr, 256), i, j, written = 0;
+
+        for (i = 0; i < count; i++) {
+            out[i*2] = out[i*2+1] = 0;
+            for (j = 0; j < 4; j++) {
+                out[i*2] |= ((nib[i] >> (7-j)) & 1) << (j*2+1);
+                out[i*2+1] |= ((nib[i] >> (3-j)) & 1) << (j*2+1);
+            }
+        }
+        while (written < count * 2) {
+            unsigned int segment = min_t(unsigned int, count * 2 - written,
+                256 - (off & 255));
+            uint32_t file_off = im->hfe.trk_off * 512 + (off & ~255) * 2
+                + (im->cur_track & 1) * 256 + (off & 255);
+            F_lseek(&im->fp, file_off);
+            F_write(&im->fp, out + written, segment, NULL);
+            off += segment;
+            written += segment;
+        }
+        nib += count;
+        nr -= count;
+    }
+}
+
+static unsigned int hfe_put_nibbles(struct image *im, const uint8_t *nib,
+    unsigned int nr, uint32_t pos)
+{
+    unsigned int cur = im->hfe.write_sector, i = 0, count = 0;
+
+    if (cur >= 16)
+        cur = hfe_data_sector(im, pos);
+    while (i + 3 <= nr) {
+        uint32_t off;
+        unsigned int len;
+        if ((nib[i] != 0xd5) || (nib[i+1] != 0xaa)) {
+            i++;
+            continue;
+        }
+        if ((nib[i+2] == 0x96) && (i + 11 <= nr)) {
+            cur = ((nib[i+7] << 1) | 1) & nib[i+8] & 15;
+            off = im->hfe.addr_off[cur];
+            len = hfe_field_len(nib + i, nr - i, 11);
+        } else if ((nib[i+2] == 0xad) && (i + 346 <= nr)) {
+            if (cur >= 16) {
+                i++;
+                continue;
+            }
+            off = im->hfe.data_off[cur];
+            len = hfe_field_len(nib + i, nr - i, 346);
+        } else {
+            i++;
+            continue;
+        }
+        if (off == HFE_NO_FIELD) {
+            i++;
+            continue;
+        }
+        hfe_put_field(im, off, nib + i, len);
+        im->hfe.write_sector = (nib[i+2] == 0x96) ? cur : HFE_NO_FIELD;
+        count++;
+        i += len;
+    }
+    return count;
+}
+
+static bool_t hfe_apple2_write_track(struct image *im, bool_t *handled)
+{
+    struct write *write = get_write(im, im->wr_cons);
+    struct image_buf *wr = &im->bufs.write_bc;
+    uint8_t *buf = wr->p;
+    uint8_t *nib = (uint8_t *)im->bufs.write_data.p + HFE_NIB_OFF;
+    unsigned int bufmask = wr->len - 1, count;
+    uint32_t c = wr->cons, p = wr->prod & ~31;
+    uint8_t acc = im->hfe.a2_write.acc, nbits = im->hfe.a2_write.nbits;
+    bool_t flush;
+
+    *handled = TRUE;
+    barrier();
+    flush = (im->wr_cons != im->wr_bc);
+    if (flush)
+        p = write->bc_end;
+
+    for (; c < p; c += 2) {
+        unsigned int first, second, bit;
+        if (c + 1 >= p)
+            break;
+        first = (buf[(c/8) & bufmask] >> (7 - (c&7))) & 1;
+        second = (buf[((c+1)/8) & bufmask] >> (7 - ((c+1)&7))) & 1;
+        bit = first | second;
+        if (!nbits && !bit)
+            continue;
+        acc = (acc << 1) | bit;
+        if (++nbits < 8)
+            continue;
+        if (im->hfe.a2_write.nr < HFE_NIB_MAX)
+            nib[im->hfe.a2_write.nr++] = acc;
+        else
+            im->hfe.a2_write.lost = TRUE;
+        acc = nbits = 0;
+    }
+    im->hfe.a2_write.acc = acc;
+    im->hfe.a2_write.nbits = nbits;
+    wr->cons = c;
+
+    if (!flush)
+        return FALSE;
+
+    count = im->hfe.a2_write.lost ? 0
+        : hfe_put_nibbles(im, nib, im->hfe.a2_write.nr, im->hfe.a2_write.start);
+    if (!count) {
+        im->hfe.write_sector = HFE_NO_FIELD;
+        wr->cons = im->hfe.a2_write.bc_start;
+        *handled = FALSE;
+        return FALSE;
+    }
+    return TRUE;
+}
+#endif
+
+static bool_t hfe_raw_write_track(struct image *im)
 {
     const unsigned int batch_secs = 8;
     bool_t flush;
@@ -381,14 +676,23 @@ static bool_t hfe_write_track(struct image *im)
     uint32_t i, space, c = wr->cons / 8, p = wr->prod / 8;
     bool_t is_v3 = im->hfe.is_v3;
     bool_t writeback = FALSE;
+#if TARGET != TARGET_apple2
+    const bool_t log_write = !apple2_mode;
     time_t t;
+#endif
 
-    /* If we are processing final data then use the end index, rounded to
-     * nearest. */
+    /* If we are processing final data then use the end index. An Apple2 write
+     * can end in mid-byte: leave the trailing byte in the image untouched. */
     barrier();
     flush = (im->wr_cons != im->wr_bc);
-    if (flush)
-        p = (write->bc_end + 4) / 8;
+    if (flush) {
+#if TARGET_SUPPORTS_APPLE2
+        if (apple2_mode)
+            p = write->bc_end / 8;
+        else
+#endif
+            p = (write->bc_end + 4) / 8;
+    }
 
     if (im->hfe.write_batch.len == 0) {
         ASSERT(!im->hfe.write_batch.dirty);
@@ -515,24 +819,46 @@ static bool_t hfe_write_track(struct image *im)
     }
 
     if (writeback && im->hfe.write_batch.dirty) {
-        t = time_now();
-        printk("Write %u-%u (%u)... ",
-               im->hfe.write_batch.off,
-               im->hfe.write_batch.off + im->hfe.write_batch.len - 1,
-               im->hfe.write_batch.len);
+#if TARGET != TARGET_apple2
+        if (log_write) {
+            t = time_now();
+            printk("Write %u-%u (%u)... ",
+                   im->hfe.write_batch.off,
+                   im->hfe.write_batch.off + im->hfe.write_batch.len - 1,
+                   im->hfe.write_batch.len);
+        }
+#endif
         F_write(&im->fp, wrbuf, im->hfe.write_batch.len, NULL);
-        printk("%u us\n", time_diff(t, time_now()) / TIME_MHZ);
+#if TARGET != TARGET_apple2
+        if (log_write)
+            printk("%u us\n", time_diff(t, time_now()) / TIME_MHZ);
+#endif
         im->hfe.write_batch.len = 0;
         im->hfe.write_batch.dirty = FALSE;
     }
 
-    if (flush && im->hfe.write.wrapped
+#if TARGET != TARGET_apple2
+    if (log_write && flush && im->hfe.write.wrapped
         && (im->hfe.trk_pos > im->hfe.write.start))
         printk("Wrapped (%u > %u)\n", im->hfe.trk_pos, im->hfe.write.start);
+#endif
 
     wr->cons = c * 8;
 
     return flush;
+}
+
+static bool_t hfe_write_track(struct image *im)
+{
+#if TARGET_SUPPORTS_APPLE2
+    if (apple2_mode && im->hfe.field_map_valid) {
+        bool_t handled;
+        bool_t completed = hfe_apple2_write_track(im, &handled);
+        if (handled)
+            return completed;
+    }
+#endif
+    return hfe_raw_write_track(im);
 }
 
 static const struct image_handler hfe_image_handler = {
