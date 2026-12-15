@@ -14,7 +14,7 @@
 const struct ff_cfg dfl_ff_cfg = {
     .version = FFCFG_VERSION,
     .size = sizeof(struct ff_cfg),
-#define x(n,o,v) .o = v,
+#define x(n,o,v,...) .o = v,
 #include "ff_cfg_defaults.h"
 #undef x
 };

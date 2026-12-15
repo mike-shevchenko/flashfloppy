@@ -1548,17 +1548,19 @@ static char *next_item(char *p, char sep)
 static void read_ff_cfg(void)
 {
     enum {
-#define x(n,o,v) FFCFG_##o,
+#define x(n,o,v,...) FFCFG_##o,
 #include "ff_cfg_defaults.h"
 #undef x
         FFCFG_nr
     };
 
-    const static char ff_cfg_opts[] =
-#define x(n,o,v) #n "\0"
+    const static char ff_cfg_opts[] = {
+        0xff,
+#define x(n,o,v,...) __VA_ARGS__,
 #include "ff_cfg_defaults.h"
 #undef x
-        ;
+        0xf0
+    };
 
     FRESULT fr;
     int option;

@@ -166,7 +166,7 @@ void console_crash_on_input(void)
 const struct ff_cfg dfl_ff_cfg = {
     .version = FFCFG_VERSION,
     .size = sizeof(struct ff_cfg),
-#define x(n,o,v) .o = v,
+#define x(n,o,v,...) .o = v,
 #include "ff_cfg_defaults.h"
 #undef x
 };
@@ -262,7 +262,7 @@ static bool_t flash_cfg(struct ff_cfg *f)
 
 /* The options, in the order of ff_cfg_defaults.h, and where they are. */
 enum {
-#define x(n,o,v) OPT_##o,
+#define x(n,o,v,...) OPT_##o,
 #include "ff_cfg_defaults.h"
 #undef x
     OPT_nr
@@ -273,7 +273,7 @@ static const struct {
     const char *name;
     uint16_t offset, size;
 } option[OPT_nr] = {
-#define x(n,o,v) { #n, offsetof(struct ff_cfg, o), sizeof(ff_cfg.o) },
+#define x(n,o,v,...) { #n, offsetof(struct ff_cfg, o), sizeof(ff_cfg.o) },
 #include "ff_cfg_defaults.h"
 #undef x
 };

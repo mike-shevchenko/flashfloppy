@@ -23,16 +23,74 @@ static int isvalid(char c)
     return ((c/8) < sizeof(map)) ? (int8_t)(map[c/8] << (c&7)) < 0 : FALSE;
 }
 
-/* The index of @s among @list's words, each ended by a NUL, the list by an
- * empty one; the number of words if none matches. */
+/* Codes 30 and 31 end the list and each name; 27 escapes a digit. */
+static unsigned int packed_word_index(const char *s, const uint8_t *list)
+{
+    unsigned int i = 0;
+
+    for (;;) {
+        const char *p = s;
+        uint32_t acc = 0;
+        unsigned int bits = 0;
+        bool_t match = TRUE;
+
+        for (;;) {
+            unsigned int code;
+            char c;
+
+            if (bits < 5) {
+                acc = (acc << 8) | *list++;
+                bits += 8;
+            }
+            bits -= 5;
+            code = (acc >> bits) & 31;
+            if (code == 30)
+                return i;
+            if (code == 31)
+                break;
+            if (code == 27) {
+                if (bits < 5) {
+                    acc = (acc << 8) | *list++;
+                    bits += 8;
+                }
+                bits -= 5;
+                code = (acc >> bits) & 31;
+                c = '0' + code;
+            } else {
+                c = (code == 26) ? '-' : 'a' + code;
+            }
+            if (*p != c) {
+                match = FALSE;
+            } else {
+                p++;
+            }
+        }
+        if (match && (*p == '\0'))
+            return i;
+        i++;
+    }
+}
+
+/* The index of @s among @list's words, NUL-separated or five-bit packed after
+ * a 0xff marker; the number of words if none matches. */
 unsigned int word_index(const char *s, const char *list)
 {
     unsigned int i;
 
+    if ((uint8_t)*list == 0xff)
+        return packed_word_index(s, (const uint8_t *)list + 1);
     for (i = 0; *list != '\0'; i++, list += strlen(list) + 1)
         if (!strcmp(s, list))
             break;
     return i;
+}
+
+static char opt_getc(struct opts *opts)
+{
+    char c;
+
+    F_read(opts->file, &c, 1, NULL);
+    return c;
 }
 
 int get_next_opt(struct opts *opts)
@@ -41,22 +99,22 @@ int get_next_opt(struct opts *opts)
     unsigned int i;
     bool_t section;
 
-    F_read(opts->file, &c, 1, NULL);
+    c = opt_getc(opts);
 next_line:
     if (c == '\0')
         return OPT_eof;
     /* Skip leading whitespace. */
     while (isspace(c))
-        F_read(opts->file, &c, 1, NULL);
+        c = opt_getc(opts);
 
     /* Option name parsing. */
     section = (c == '['); /* "[section]" */
     if (section)
-        F_read(opts->file, &c, 1, NULL);
+        c = opt_getc(opts);
     p = opts->arg;
     while (isvalid(c) && ((p-opts->arg) < (opts->argmax-1))) {
         *p++ = c;
-        F_read(opts->file, &c, 1, NULL);
+        c = opt_getc(opts);
     }
     *p = '\0';
     if (section)
@@ -66,29 +124,29 @@ next_line:
     if (i >= opts->nr) {
         /* No match? Then skip to next line and try again. */
         while ((c != '\r') && (c != '\n') && (c != '\0'))
-            F_read(opts->file, &c, 1, NULL);
+            c = opt_getc(opts);
         goto next_line;
     }
 
     /* Skip whitespace (and equals) between option name and value. */
     while ((c == ' ') || (c == '\t') || (c == '='))
-        F_read(opts->file, &c, 1, NULL);
+        c = opt_getc(opts);
 
     /* Option value parsing: */
     p = opts->arg;
     if (c == '"') {
         /* Arbitrary quoted string. Anything goes except NL/CR. */
-        F_read(opts->file, &c, 1, NULL);
+        c = opt_getc(opts);
         while ((c != '\r') && (c != '\n') && (c != '"') && (c != '\0')
                && ((p-opts->arg) < (opts->argmax-1))) {
             *p++ = c;
-            F_read(opts->file, &c, 1, NULL);
+            c = opt_getc(opts);
         }
     } else {
         /* Non-quoted value: restricted character set. */
         while (isvalid(c) && ((p-opts->arg) < (opts->argmax-1))) {
             *p++ = c;
-            F_read(opts->file, &c, 1, NULL);
+            c = opt_getc(opts);
         }
     }
     *p = '\0';
