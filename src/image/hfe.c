@@ -190,14 +190,10 @@ static void hfe_seek_track(struct image *im, uint16_t track)
 static void hfe_map_track(struct image *im)
 {
     uint8_t *buf = (uint8_t *)im->bufs.write_data.p;
-    unsigned int sec, off;
-    uint32_t nib_count = 0, address_cell = 0, address_nibbles = 0;
-    int cur = -1;
-    bool_t have_address = FALSE;
-    uint8_t acc = 0, nbits = 0, odd = 0, prev0 = 0, prev1 = 0;
+    unsigned int off;
+    uint8_t acc = 0, nbits = 0;
 
-    for (sec = 0; sec < 16; sec++)
-        im->hfe.addr_off[sec] = im->hfe.data_off[sec] = HFE_NO_FIELD;
+    apple2_map_init(&im->a2_map, im->hfe.addr_off, im->hfe.data_off);
     im->hfe.field_map_valid = FALSE;
     im->hfe.write_sector = HFE_NO_FIELD;
 
@@ -229,41 +225,15 @@ static void hfe_map_track(struct image *im)
                     acc = (acc << 1) | bit;
                     if (++nbits < 8)
                         continue;
-                    if (have_address && (nib_count == address_nibbles + 5))
-                        odd = acc;
-                    if (have_address && (nib_count == address_nibbles + 6)) {
-                        cur = ((odd << 1) | 1) & acc & 15;
-                        if (im->hfe.addr_off[cur] == HFE_NO_FIELD)
-                            im->hfe.addr_off[cur] = address_cell;
-                        have_address = FALSE;
-                    }
-                    if ((prev0 == 0xd5) && (prev1 == 0xaa)) {
-                        if (acc == 0x96) {
-                            address_cell = cell - 46;
-                            address_nibbles = nib_count;
-                            have_address = TRUE;
-                        } else if ((acc == 0xad) && (cur >= 0)
-                                   && (im->hfe.data_off[cur] == HFE_NO_FIELD)) {
-                            im->hfe.data_off[cur] = cell - 46;
-                        }
-                    }
-                    prev0 = prev1;
-                    prev1 = acc;
-                    nib_count++;
+                    apple2_map_nibble(&im->a2_map, acc, cell - 46);
                     acc = nbits = 0;
                 }
-            }
             }
             off += nr;
         }
     }
 
-    for (sec = 0; sec < 16; sec++) {
-        if ((im->hfe.addr_off[sec] == HFE_NO_FIELD)
-            || (im->hfe.data_off[sec] == HFE_NO_FIELD))
-            return;
-    }
-    im->hfe.field_map_valid = TRUE;
+    im->hfe.field_map_valid = apple2_map_complete(&im->a2_map);
 }
 
 static void hfe_share_map(struct image *im)
@@ -507,34 +477,9 @@ out:
 #define HFE_NIB_OFF 512
 #define HFE_NIB_MAX (4*1024 - HFE_NIB_OFF)
 
-static unsigned int hfe_field_len(const uint8_t *nib, unsigned int nr,
-                                  unsigned int content)
-{
-    static const uint8_t epilogue[3] = { 0xde, 0xaa, 0xeb };
-    unsigned int len = content;
-
-    while ((len < content + 3) && (len < nr)
-           && (nib[len] == epilogue[len - content]))
-        len++;
-    return len;
-}
-
-static unsigned int hfe_data_sector(struct image *im, uint32_t pos)
-{
-    unsigned int best = ~0u, distance = 512, sec;
-
-    for (sec = 0; sec < 16; sec++) {
-        uint32_t off = im->hfe.data_off[sec], delta;
-        if (off == HFE_NO_FIELD)
-            continue;
-        delta = (off > pos) ? off - pos : pos - off;
-        if (delta < distance) {
-            best = sec;
-            distance = delta;
-        }
-    }
-    return best;
-}
+static const uint8_t hfe_side_bits[16] = {
+    0, 128, 32, 160, 8, 136, 40, 168, 2, 130, 34, 162, 10, 138, 42, 170
+};
 
 static void hfe_put_field(struct image *im, uint32_t cell_off,
                           const uint8_t *nib, unsigned int nr)
@@ -544,14 +489,11 @@ static void hfe_put_field(struct image *im, uint32_t cell_off,
 
     ASSERT(!(cell_off & 1));
     while (nr) {
-        unsigned int count = min_t(unsigned int, nr, 256), i, j, written = 0;
+        unsigned int count = min_t(unsigned int, nr, 256), i, written = 0;
 
         for (i = 0; i < count; i++) {
-            out[i*2] = out[i*2+1] = 0;
-            for (j = 0; j < 4; j++) {
-                out[i*2] |= ((nib[i] >> (7-j)) & 1) << (j*2+1);
-                out[i*2+1] |= ((nib[i] >> (3-j)) & 1) << (j*2+1);
-            }
+            out[i*2] = hfe_side_bits[nib[i] >> 4];
+            out[i*2+1] = hfe_side_bits[nib[i] & 15];
         }
         while (written < count * 2) {
             unsigned int segment = min_t(unsigned int, count * 2 - written,
@@ -572,37 +514,15 @@ static unsigned int hfe_put_nibbles(struct image *im, const uint8_t *nib,
     unsigned int nr, uint32_t pos)
 {
     unsigned int cur = im->hfe.write_sector, i = 0, count = 0;
+    unsigned int off, len;
+    bool_t is_address;
 
     if (cur >= 16)
-        cur = hfe_data_sector(im, pos);
-    while (i + 3 <= nr) {
-        uint32_t off;
-        unsigned int len;
-        if ((nib[i] != 0xd5) || (nib[i+1] != 0xaa)) {
-            i++;
-            continue;
-        }
-        if ((nib[i+2] == 0x96) && (i + 11 <= nr)) {
-            cur = ((nib[i+7] << 1) | 1) & nib[i+8] & 15;
-            off = im->hfe.addr_off[cur];
-            len = hfe_field_len(nib + i, nr - i, 11);
-        } else if ((nib[i+2] == 0xad) && (i + 346 <= nr)) {
-            if (cur >= 16) {
-                i++;
-                continue;
-            }
-            off = im->hfe.data_off[cur];
-            len = hfe_field_len(nib + i, nr - i, 346);
-        } else {
-            i++;
-            continue;
-        }
-        if (off == HFE_NO_FIELD) {
-            i++;
-            continue;
-        }
+        cur = apple2_data_sector(im->hfe.data_off, pos, 512);
+    while (apple2_next_field(nib, nr, &i, &cur, &len, &is_address)) {
+        off = is_address ? im->hfe.addr_off[cur] : im->hfe.data_off[cur];
         hfe_put_field(im, off, nib + i, len);
-        im->hfe.write_sector = (nib[i+2] == 0x96) ? cur : HFE_NO_FIELD;
+        im->hfe.write_sector = is_address ? cur : HFE_NO_FIELD;
         count++;
         i += len;
     }

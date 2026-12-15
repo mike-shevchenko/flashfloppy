@@ -146,7 +146,7 @@ const struct image_handler *a2dsk_open(struct image *im)
     return &a2dsk_image_handler;
 }
 
-#define NIB_NO_FIELD 0xffff
+#define NIB_NO_FIELD (~0u)
 
 static void nib_seek_track(struct image *im, uint16_t track)
 {
@@ -155,15 +155,65 @@ static void nib_seek_track(struct image *im, uint16_t track)
     im->a2.field_map_valid = FALSE;
 }
 
+void apple2_map_init(struct apple2_field_map *map,
+                     uint32_t *addr_off, uint32_t *data_off)
+{
+    unsigned int sec;
+
+    map->addr_off = addr_off;
+    map->data_off = data_off;
+    for (sec = 0; sec < 16; sec++)
+        addr_off[sec] = data_off[sec] = NIB_NO_FIELD;
+    map->cur = -1;
+    map->address_cell = map->address_nibbles = map->nib_count = 0;
+    map->odd = map->prev0 = map->prev1 = 0;
+    map->have_address = FALSE;
+}
+
+void apple2_map_nibble(struct apple2_field_map *map, uint8_t acc,
+                       uint32_t cell)
+{
+    if (map->have_address && (map->nib_count == map->address_nibbles + 5))
+        map->odd = acc;
+    if (map->have_address && (map->nib_count == map->address_nibbles + 6)) {
+        map->cur = ((map->odd << 1) | 1) & acc & 15;
+        if (map->addr_off[map->cur] == NIB_NO_FIELD)
+            map->addr_off[map->cur] = map->address_cell;
+        map->have_address = FALSE;
+    }
+    if ((map->prev0 == 0xd5) && (map->prev1 == 0xaa)) {
+        if (acc == 0x96) {
+            map->address_cell = cell;
+            map->address_nibbles = map->nib_count;
+            map->have_address = TRUE;
+        } else if ((acc == 0xad) && (map->cur >= 0)
+                   && (map->data_off[map->cur] == NIB_NO_FIELD)) {
+            map->data_off[map->cur] = cell;
+        }
+    }
+    map->prev0 = map->prev1;
+    map->prev1 = acc;
+    map->nib_count++;
+}
+
+bool_t apple2_map_complete(const struct apple2_field_map *map)
+{
+    unsigned int sec;
+
+    for (sec = 0; sec < 16; sec++) {
+        if ((map->addr_off[sec] == NIB_NO_FIELD)
+            || (map->data_off[sec] == NIB_NO_FIELD))
+            return FALSE;
+    }
+    return TRUE;
+}
+
 static void nib_map_track(struct image *im)
 {
     uint8_t *buf = (uint8_t *)im->bufs.write_data.p + STAGE_BLK;
-    unsigned int chunk, i, sec;
-    int cur = -1, address = -1;
-    uint8_t odd = 0;
+    unsigned int chunk, i;
 
-    for (sec = 0; sec < 16; sec++)
-        im->a2.addr_off[sec] = im->a2.data_off[sec] = NIB_NO_FIELD;
+    apple2_map_init(&im->a2_map, im->a2.addr_off, im->a2.data_off);
     im->a2.field_map_valid = FALSE;
 
     buf[0] = buf[1] = 0;
@@ -172,35 +222,13 @@ static void nib_map_track(struct image *im)
         F_read(&im->fp, buf + 2, 512, NULL);
         for (i = 2; i < 514; i++) {
             unsigned int pos = chunk * 512 + i - 2;
-            uint8_t byte = buf[i];
-
-            if ((address >= 0) && (pos == (unsigned int)address + 7))
-                odd = byte;
-            if ((address >= 0) && (pos == (unsigned int)address + 8)) {
-                cur = ((odd << 1) | 1) & byte & 15;
-                if (im->a2.addr_off[cur] == NIB_NO_FIELD)
-                    im->a2.addr_off[cur] = address;
-                address = -1;
-            }
-            if ((buf[i-2] != 0xd5) || (buf[i-1] != 0xaa))
-                continue;
-            if (byte == 0x96) {
-                address = pos - 2;
-            } else if ((byte == 0xad) && (cur >= 0)
-                       && (im->a2.data_off[cur] == NIB_NO_FIELD)) {
-                im->a2.data_off[cur] = pos - 2;
-            }
+            apple2_map_nibble(&im->a2_map, buf[i], pos - 2);
         }
         buf[0] = buf[512];
         buf[1] = buf[513];
     }
 
-    for (sec = 0; sec < 16; sec++) {
-        if ((im->a2.addr_off[sec] == NIB_NO_FIELD)
-            || (im->a2.data_off[sec] == NIB_NO_FIELD))
-            return;
-    }
-    im->a2.field_map_valid = TRUE;
+    im->a2.field_map_valid = apple2_map_complete(&im->a2_map);
 }
 
 static void nib_setup_track(
@@ -459,26 +487,15 @@ static void dsk_put_sector(struct image *im, uint8_t *buf, const uint8_t *nib,
     F_write(&im->fp, buf, 256, NULL);
 }
 
-/* Puts fields into their .nic blocks or mapped .nib positions, and decodes
- * data fields into a sector image: an address field names its sector, and a
- * data field follows its address field, or is the one the write began in. */
-static unsigned int nic_field_len(const uint8_t *nib, unsigned int nr,
-                                  unsigned int content)
+/* Shared field parsing for NIB and HFE. */
+unsigned int apple2_data_sector(const uint32_t *offs, uint32_t pos,
+                                unsigned int distance)
 {
-    unsigned int len = content;
-    while ((len < content + 3) && (len < nr)
-           && (nib[len] == DSK_EPILOGUE[len - content]))
-        len++;
-    return len;
-}
-
-static unsigned int nib_data_sector(struct image *im, uint32_t pos)
-{
-    unsigned int best = ~0u, distance = 64, sec;
+    unsigned int best = ~0u, sec;
 
     for (sec = 0; sec < 16; sec++) {
-        uint32_t off = im->a2.data_off[sec], delta;
-        if (off == NIB_NO_FIELD)
+        uint32_t off = offs[sec], delta;
+        if (off == ~0u)
             continue;
         delta = (off > pos) ? off - pos : pos - off;
         if (delta < distance) {
@@ -489,35 +506,57 @@ static unsigned int nib_data_sector(struct image *im, uint32_t pos)
     return best;
 }
 
-static void nic_put_nibbles(struct image *im, const uint8_t *nib,
-                            unsigned int nr, uint32_t pos)
+static unsigned int field_len(const uint8_t *nib, unsigned int nr,
+                              unsigned int content)
 {
-    uint8_t *blk = (uint8_t *)im->bufs.write_data.p + STAGE_BLK;
-    unsigned int loaded = ~0u, i = 0;
-    unsigned int cur = im->a2.nic ? pos / NIC_BLK_DATA
-        : nib_data_sector(im, pos);
-    unsigned int off, len;
-    bool_t dirty = FALSE;
+    unsigned int len = content;
+    while ((len < content + 3) && (len < nr)
+           && (nib[len] == DSK_EPILOGUE[len - content]))
+        len++;
+    return len;
+}
+
+bool_t apple2_next_field(const uint8_t *nib, unsigned int nr,
+                         unsigned int *index, unsigned int *sector,
+                         unsigned int *len, bool_t *is_address)
+{
+    unsigned int i = *index, cur = *sector;
 
     while (i + 3 <= nr) {
         if ((nib[i] != 0xd5) || (nib[i+1] != 0xaa)) {
             i++;
             continue;
         }
-        /* Some copiers omit all or part of the epilogue. Copy only the
-         * epilogue bytes actually received, leaving the others untouched. */
-        if ((nib[i+2] == 0x96) && (i + NIC_ADDR_LEN - 3 <= nr)) {
-            /* The sector is the third pair of the address field. */
-            cur = ((nib[i+7] << 1) | 1) & nib[i+8] & (NIC_BLKS_PER_TRK-1);
-            off = NIC_ADDR_OFF;
-            len = nic_field_len(nib + i, nr - i, NIC_ADDR_LEN - 3);
-        } else if ((nib[i+2] == 0xad) && (i + NIC_DATA_LEN - 3 <= nr)) {
-            off = NIC_DATA_OFF;
-            len = nic_field_len(nib + i, nr - i, NIC_DATA_LEN - 3);
+        if ((nib[i+2] == 0x96) && (i + 11 <= nr)) {
+            cur = ((nib[i+7] << 1) | 1) & nib[i+8] & 15;
+            *is_address = TRUE;
+            *len = field_len(nib + i, nr - i, 11);
+        } else if ((nib[i+2] == 0xad) && (i + 346 <= nr) && (cur < 16)) {
+            *is_address = FALSE;
+            *len = field_len(nib + i, nr - i, 346);
         } else {
             i++;
             continue;
         }
+        *index = i;
+        *sector = cur;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static void nic_put_nibbles(struct image *im, const uint8_t *nib,
+                            unsigned int nr, uint32_t pos)
+{
+    uint8_t *blk = (uint8_t *)im->bufs.write_data.p + STAGE_BLK;
+    unsigned int loaded = ~0u, i = 0;
+    unsigned int cur = im->a2.nic ? pos / NIC_BLK_DATA
+        : apple2_data_sector(im->a2.data_off, pos, 64);
+    unsigned int off, len;
+    bool_t dirty = FALSE, is_address;
+
+    while (apple2_next_field(nib, nr, &i, &cur, &len, &is_address)) {
+        off = is_address ? NIC_ADDR_OFF : NIC_DATA_OFF;
         if (im->a2.dsk) {
             if (off == NIC_DATA_OFF)
                 dsk_put_sector(im, blk, &nib[i+3], cur);
@@ -542,10 +581,6 @@ static void nic_put_nibbles(struct image *im, const uint8_t *nib,
             }
             file_off = (off == NIC_ADDR_OFF) ? im->a2.addr_off[cur]
                 : im->a2.data_off[cur];
-            if (file_off == NIB_NO_FIELD) {
-                i++;
-                continue;
-            }
             F_lseek(&im->fp, im->a2.trk_off + file_off);
             F_write(&im->fp, nib + i, len, NULL);
         }
