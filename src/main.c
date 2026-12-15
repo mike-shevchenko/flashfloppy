@@ -83,6 +83,11 @@ void flashfloppy_fill_fileinfo(FIL *fp);
     logfile_flush(_file);                       \
     fatfs.cdir = cfg.cur_cdir;                  \
 } while(0)
+#define logfile_flush_current(_file) do {       \
+    fatfs.cdir = cfg.cfg_cdir;                  \
+    logfile_flush_current(_file);               \
+    fatfs.cdir = cfg.cur_cdir;                  \
+} while(0)
 #endif
 
 bool_t lba_within_fat_volume(uint32_t lba)
@@ -2893,12 +2898,19 @@ static int run_floppy(void *_b)
     volatile uint8_t *pb = _b;
     time_t t_now, t_prev, t_diff;
     int32_t update_ticks;
+#if LEVEL == LEVEL_logfile
+    static FIL log_file;
+    int32_t log_ticks;
+#endif
 
     floppy_insert(0, &cfg.slot);
 
     led_7seg_update_track(TRUE);
 
     update_ticks = time_ms(20);
+#if LEVEL == LEVEL_logfile
+    log_ticks = time_ms(1000);
+#endif
     t_prev = time_now();
     while (((*pb = buttons) == 0) && !floppy_handle()) {
         t_now = time_now();
@@ -2908,12 +2920,23 @@ static int run_floppy(void *_b)
             lcd_write_track_info(FALSE);
             update_ticks = time_ms(20);
         }
+#if LEVEL == LEVEL_logfile
+        if ((log_ticks -= t_diff) <= 0) {
+            if (logfile_dirty())
+                logfile_flush_current(&log_file);
+            log_ticks = time_ms(1000);
+        }
+#endif
         if (display_type == DT_LCD_OLED)
             lcd_scroll_name(t_diff);
         canary_check();
         assert_volume_connected();
         t_prev = t_now;
     }
+#if LEVEL == LEVEL_logfile
+    if (logfile_dirty())
+        logfile_flush_current(&log_file);
+#endif
 
     return 0;
 }

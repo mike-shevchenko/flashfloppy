@@ -10,7 +10,7 @@
  */
 
 /* We buffer logging in a ring buffer. */
-static char ring[2048];
+static char ring[4096];
 #define MASK(x) ((x)&(sizeof(ring)-1))
 static unsigned int cons, prod;
 
@@ -101,6 +101,17 @@ void logfile_flush(FIL *file)
     quiesce = FALSE;
     if (fr != FR_OK)
         F_die(fr);
+}
+
+bool_t logfile_dirty(void)
+{
+    return cons != prod;
+}
+
+void logfile_flush_current(FIL *file)
+{
+    (void)flush(file);
+    quiesce = FALSE;
 }
 
 /*
