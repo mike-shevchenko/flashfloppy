@@ -2314,6 +2314,20 @@ static void native_get_slot_map(bool_t sorted_only)
 #define CFG_READ_SLOT_NR  1 /* Read slot number afresh from config */
 #define CFG_WRITE_SLOT_NR 2 /* Write new slot number to config */
 
+static void image_a_open(void)
+{
+    fatfs.cdir = cfg.cfg_cdir;
+    F_open(&fs->file, image_a, FA_READ|FA_WRITE);
+    printk("Before: "); dump_file();
+}
+
+static void image_a_close(void)
+{
+    printk("After: "); dump_file();
+    F_close(&fs->file);
+    fatfs.cdir = cfg.cur_cdir;
+}
+
 static void native_update(uint8_t slot_mode)
 {
     int i;
@@ -2323,9 +2337,7 @@ static void native_update(uint8_t slot_mode)
 
     if (slot_mode == CFG_WRITE_SLOT_NR) {
         char *p, *q;
-        fatfs.cdir = cfg.cfg_cdir;
-        F_open(&fs->file, image_a, FA_READ|FA_WRITE);
-        printk("Before: "); dump_file();
+        image_a_open();
         /* Read final section of the file. */
         if (f_size(&fs->file) > sizeof(fs->buf))
             F_lseek(&fs->file, f_size(&fs->file) - sizeof(fs->buf));
@@ -2375,9 +2387,7 @@ static void native_update(uint8_t slot_mode)
                     strnlen(fs->fp.fname, sizeof(fs->fp.fname)), NULL);
         }
         F_truncate(&fs->file);
-        printk("After: "); dump_file();
-        F_close(&fs->file);
-        fatfs.cdir = cfg.cur_cdir;
+        image_a_close();
         cfg.ima_ej_flag = FALSE;
     }
     
@@ -2439,9 +2449,7 @@ static void ima_mark_ejected(bool_t ej)
     if (cfg.hxc_mode || (cfg.ima_ej_flag == ej))
         return;
 
-    fatfs.cdir = cfg.cfg_cdir;
-    F_open(&fs->file, image_a, FA_READ|FA_WRITE);
-    printk("Before: "); dump_file();
+    image_a_open();
     if (ej) {
         F_lseek(&fs->file, f_size(&fs->file));
         F_write(&fs->file, "\\EJ", 3, NULL);
@@ -2449,19 +2457,40 @@ static void ima_mark_ejected(bool_t ej)
         F_lseek(&fs->file, max_t(int, f_size(&fs->file)-3, 0));
         F_truncate(&fs->file);
     }
-    printk("After: "); dump_file();
-    F_close(&fs->file);
-    fatfs.cdir = cfg.cur_cdir;
+    image_a_close();
     cfg.ima_ej_flag = ej;
+}
+
+struct hxc_config {
+    struct hxcsdfe_cfg cfg;
+    struct v1_slot v1_slot;
+    struct v2_slot v2_slot;
+};
+
+static void hxc_write_config(struct hxc_config *hxc)
+{
+    F_lseek(&fs->file, 0);
+    F_write(&fs->file, &hxc->cfg, sizeof(hxc->cfg), NULL);
+}
+
+static void hxc_read_slot(struct hxc_config *hxc, uint32_t off, bool_t v1)
+{
+    F_lseek(&fs->file, off);
+    if (v1) {
+        F_read(&fs->file, &hxc->v1_slot, sizeof(hxc->v1_slot), NULL);
+        memcpy(&hxc->v2_slot.type, &hxc->v1_slot.name[8], 3);
+        memcpy(&hxc->v2_slot.attributes, &hxc->v1_slot.attributes, 1+4+4+17);
+        hxc->v2_slot.name[17] = '\0';
+    } else {
+        F_read(&fs->file, &hxc->v2_slot, sizeof(hxc->v2_slot), NULL);
+    }
+    fix_hxc_short_slot(&hxc->v2_slot);
+    slot_from_short_slot(&cfg.slot, &hxc->v2_slot);
 }
 
 static void hxc_cfg_update(uint8_t slot_mode)
 {
-    struct _hxc {
-        struct hxcsdfe_cfg cfg;
-        struct v1_slot v1_slot;
-        struct v2_slot v2_slot;
-    } *hxc = (struct _hxc *)fs->buf;
+    struct hxc_config *hxc = (struct hxc_config *)fs->buf;
     BYTE mode = FA_READ;
     int i;
 
@@ -2519,15 +2548,12 @@ static void hxc_cfg_update(uint8_t slot_mode)
 
     switch (hxc->cfg.signature[9]-'0') {
 
-    case 1: {
+    case 1:
         if (slot_mode != CFG_READ_SLOT_NR) {
             /* Keep the already-configured slot number. */
             hxc->cfg.slot_index = cfg.slot_nr;
-            if (slot_mode == CFG_WRITE_SLOT_NR) {
-                /* Update the config file with new slot number. */
-                F_lseek(&fs->file, 0);
-                F_write(&fs->file, &hxc->cfg, sizeof(hxc->cfg), NULL);
-            }
+            if (slot_mode == CFG_WRITE_SLOT_NR)
+                hxc_write_config(hxc);
         }
         cfg.slot_nr = hxc->cfg.slot_index;
         if (hxc->cfg.index_mode)
@@ -2538,28 +2564,17 @@ static void hxc_cfg_update(uint8_t slot_mode)
             memset(&cfg.slot_map, 0xff, sizeof(cfg.slot_map));
         }
         /* Slot mode: read current slot file info. */
-        if (cfg.slot_nr == 0) {
+        if (cfg.slot_nr == 0)
             slot_from_short_slot(&cfg.slot, &cfg.autoboot);
-        } else {
-            F_lseek(&fs->file, 1024 + cfg.slot_nr*128);
-            F_read(&fs->file, &hxc->v1_slot, sizeof(hxc->v1_slot), NULL);
-            memcpy(&hxc->v2_slot.type, &hxc->v1_slot.name[8], 3);
-            memcpy(&hxc->v2_slot.attributes, &hxc->v1_slot.attributes,
-                   1+4+4+17);
-            hxc->v2_slot.name[17] = '\0';
-            fix_hxc_short_slot(&hxc->v2_slot);
-            slot_from_short_slot(&cfg.slot, &hxc->v2_slot);
-        }
+        else
+            hxc_read_slot(hxc, 1024 + cfg.slot_nr*128, TRUE);
         break;
-    }
 
     case 2:
         if (slot_mode != CFG_READ_SLOT_NR) {
             hxc->cfg.cur_slot_number = cfg.slot_nr;
-            if (slot_mode == CFG_WRITE_SLOT_NR) {
-                F_lseek(&fs->file, 0);
-                F_write(&fs->file, &hxc->cfg, sizeof(hxc->cfg), NULL);
-            }
+            if (slot_mode == CFG_WRITE_SLOT_NR)
+                hxc_write_config(hxc);
         }
         cfg.slot_nr = hxc->cfg.cur_slot_number;
         if (hxc->cfg.index_mode)
@@ -2578,11 +2593,9 @@ static void hxc_cfg_update(uint8_t slot_mode)
         if (cfg.slot_nr == 0) {
             slot_from_short_slot(&cfg.slot, &cfg.autoboot);
         } else if (slot_valid(cfg.slot_nr)) {
-            F_lseek(&fs->file, hxc->cfg.slots_position*512
-                    + cfg.slot_nr*64*hxc->cfg.number_of_drive_per_slot);
-            F_read(&fs->file, &hxc->v2_slot, sizeof(hxc->v2_slot), NULL);
-            fix_hxc_short_slot(&hxc->v2_slot);
-            slot_from_short_slot(&cfg.slot, &hxc->v2_slot);
+            hxc_read_slot(hxc, hxc->cfg.slots_position*512
+                          + cfg.slot_nr*64*hxc->cfg.number_of_drive_per_slot,
+                          FALSE);
         } else {
             memset(&cfg.slot, 0, sizeof(cfg.slot));
         }
