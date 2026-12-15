@@ -84,24 +84,28 @@ static unsigned int oled_prep_buffer(void);
 static volatile uint8_t refresh_count;
 
 /* I2C data buffer. Data is DMAed to the I2C peripheral. */
-static uint8_t buffer[256] aligned(4);
+static uint8_t buffer[256] aligned(4)
+    __attribute__((section(".bss.display_arrays")));
 
 /* Text buffer, rendered into I2C data and placed into buffer[]: rows 0 to 3
  * and, when supported, 4, the image's name and track, and 5, directory and
  * track. */
-static char text[LCD_TEXT_ROWS][40];
+static char text[LCD_TEXT_ROWS][40]
+    __attribute__((section(".bss.display_arrays")));
 
 #ifndef MINIMAL_UI
 /* The rows' layouts of half width, for a row that display-order draws double
  * width on an OLED, whose columns are 21 at most. */
-static char text_wide[ARRAY_SIZE(text)][21];
+static char text_wide[ARRAY_SIZE(text)][21]
+    __attribute__((section(".bss.display_arrays")));
 #endif
 
 #if OLED_SPINNER_ENABLED
 /* Each row's Apple2 phase spinner, outside the character encoding. */
 static struct oled_spinner {
     uint8_t row, col, width, wide_col, wide_width, phases;
-} oled_spinners[ARRAY_SIZE(text)];
+} oled_spinners[ARRAY_SIZE(text)]
+    __attribute__((section(".bss.display_arrays")));
 #endif
 
 #ifndef MINIMAL_UI
@@ -112,7 +116,8 @@ static struct oled_spinner {
 static struct oled_shift {
     uint8_t col, nr, px, wide_col, wide_nr, wide_px;
     char next, wide_next;
-} oled_shift[ARRAY_SIZE(text)];
+} oled_shift[ARRAY_SIZE(text)]
+    __attribute__((section(".bss.display_arrays")));
 #endif
 
 /* Columns and rows of text. */
@@ -479,7 +484,7 @@ static void oled_font_glyph(const struct oled_font *f, unsigned int g,
     const uint8_t *end = p + ((g & 1) ? (off[1] >> 4 | off[2] << 4)
         : (off[0] | (off[1] & 15) << 8));
     uint8_t raw[17];
-    static uint8_t history[512];
+    static uint8_t history[512] __attribute__((section(".bss.display_arrays")));
     unsigned int h = 0, out = 0, expected = 0, w = f->w;
     unsigned int x, y, row, bits = 0, nbits = 0, top, nr;
     bool_t capture = FALSE;
