@@ -11,7 +11,7 @@
 
 struct opts {
     FIL *file;
-    /* The names, each ended by a NUL, the list by an empty one. */
+    /* NUL-separated names, or a 0xff marker followed by five-bit packed names. */
     const char *opts;
     unsigned int nr;
     char *arg;

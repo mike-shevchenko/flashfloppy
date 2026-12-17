@@ -513,7 +513,8 @@ static const BYTE LfnOfs[] = {1,3,5,7,9,14,16,18,20,22,24,28,30};	/* FAT: Offset
 #if FF_FS_EXFAT
 static BYTE	DirBuf[MAXDIRB(FF_MAX_LFN)];	/* Directory entry block scratchpad buffer */
 #endif
-static WCHAR LfnBuf[FF_MAX_LFN + 1];		/* LFN working buffer */
+static WCHAR LfnBuf[FF_MAX_LFN + 1]
+    __attribute__((section(".bss.fs_arrays")));		/* LFN working buffer */
 #define DEF_NAMBUF
 #define INIT_NAMBUF(fs)
 #define FREE_NAMBUF()
@@ -559,7 +560,7 @@ static WCHAR LfnBuf[FF_MAX_LFN + 1];		/* LFN working buffer */
 #if FF_CODE_PAGE == 0		/* Run-time code page configuration */
 #define CODEPAGE CodePage
 static WORD CodePage;	/* Current code page */
-static const BYTE *ExCvt, *DbcTbl;	/* Pointer to current SBCS up-case table and DBCS code range table below */
+static const BYTE *DbcTbl;	/* Pointer to current DBCS code range table below */
 
 static const BYTE Ct437[] = TBL_CT437;
 static const BYTE Ct720[] = TBL_CT720;
@@ -585,7 +586,6 @@ static const BYTE Dc950[] = TBL_DC950;
 
 #elif FF_CODE_PAGE < 900	/* Static code page configuration (SBCS) */
 #define CODEPAGE FF_CODE_PAGE
-static const BYTE ExCvt[] = MKCVTBL(TBL_CT, FF_CODE_PAGE);
 
 #else					/* Static code page configuration (DBCS) */
 #define CODEPAGE FF_CODE_PAGE
@@ -2811,6 +2811,15 @@ static void get_fileinfo (
 /* Pattern matching                                                      */
 /*-----------------------------------------------------------------------*/
 
+/* Basic Latin and Cyrillic uppercase mappings need no lookup table. */
+static inline DWORD upper_sfn(DWORD uni)
+{
+	if (((uni >= 'a') && (uni <= 'z'))
+		|| ((uni >= 0x430) && (uni < 0x450)))
+		return uni - 0x20;
+	return uni;
+}
+
 static DWORD get_achar (	/* Get a character and advances ptr */
 	const TCHAR** ptr		/* Pointer to pointer to the ANSI/OEM or Unicode string */
 )
@@ -2827,9 +2836,11 @@ static DWORD get_achar (	/* Get a character and advances ptr */
 	chr = (BYTE)*(*ptr)++;				/* Get a byte */
 	if (IsLower(chr)) chr -= 0x20;		/* To upper ASCII char */
 #if FF_CODE_PAGE == 0
-	if (ExCvt && chr >= 0x80) chr = ExCvt[chr - 0x80];	/* To upper SBCS extended char */
+	if (!DbcTbl && chr >= 0x80)
+		chr = upper_sfn(ff_oem2uni(chr, CODEPAGE));
 #elif FF_CODE_PAGE < 900
-	if (chr >= 0x80) chr = ExCvt[chr - 0x80];	/* To upper SBCS extended char */
+	if (chr >= 0x80)
+		chr = upper_sfn(ff_oem2uni(chr, CODEPAGE));
 #endif
 #if FF_CODE_PAGE == 0 || FF_CODE_PAGE >= 900
 	if (dbc_1st((BYTE)chr)) {	/* Get DBC 2nd byte if needed */
@@ -2971,19 +2982,16 @@ static FRESULT create_name (	/* FR_OK: successful, FR_INVALID_NAME: could not cr
 
 		if (wc >= 0x80) {	/* Is this a non-ASCII character? */
 			cf |= NS_LFN;	/* LFN entry needs to be created */
-			/* FlashFloppy: Our code page's character is kept as it is, not
-			 * upper-cased by 437's table: an extended short name matches by
-			 * the name that it reads as. An 8.3 entry that FatFS wrote for
-			 * such a name would hold our bytes, which another system reads
-			 * in its own code page; the firmware creates ASCII names only. */
+			/* FlashFloppy: Basic Latin and Cyrillic are uppercased by
+			 * arithmetic; other extended characters keep their case. */
 #if FF_CODE_PAGE == 0
-			if (ExCvt) {	/* At SBCS */
-				wc = ff_uni2oem(wc, CODEPAGE);			/* Unicode ==> ANSI/OEM code */
+			if (!DbcTbl) {	/* At SBCS */
+				wc = ff_uni2oem(upper_sfn(wc), CODEPAGE);
 			} else {		/* At DBCS */
 				wc = ff_uni2oem(ff_wtoupper(wc), CODEPAGE);	/* Unicode ==> Upper convert ==> ANSI/OEM code */
 			}
 #elif FF_CODE_PAGE < 900	/* SBCS cfg */
-			wc = ff_uni2oem(wc, CODEPAGE);			/* Unicode ==> ANSI/OEM code */
+			wc = ff_uni2oem(upper_sfn(wc), CODEPAGE);
 #else						/* DBCS cfg */
 			wc = ff_uni2oem(ff_wtoupper(wc), CODEPAGE);	/* Unicode ==> Upper convert ==> ANSI/OEM code */
 #endif
@@ -3059,13 +3067,11 @@ static FRESULT create_name (	/* FR_OK: successful, FR_INVALID_NAME: could not cr
 			continue;
 		}
 #if FF_CODE_PAGE == 0
-		if (ExCvt && c >= 0x80) {		/* Is SBC extended character? */
-			c = ExCvt[c & 0x7F];		/* To upper SBC extended character */
-		}
+		if (!DbcTbl && c >= 0x80)
+			c = ff_uni2oem(upper_sfn(ff_oem2uni(c, CODEPAGE)), CODEPAGE);
 #elif FF_CODE_PAGE < 900
-		if (c >= 0x80) {				/* Is SBC extended character? */
-			c = ExCvt[c & 0x7F];		/* To upper SBC extended character */
-		}
+		if (c >= 0x80)
+			c = ff_uni2oem(upper_sfn(ff_oem2uni(c, CODEPAGE)), CODEPAGE);
 #endif
 		if (dbc_1st(c)) {				/* Check if it is a DBC 1st byte */
 			d = (BYTE)p[si++];			/* Get 2nd byte */
@@ -5517,9 +5523,11 @@ FRESULT f_setlabel (
 			if (dbc_1st((BYTE)wc)) wc = dbc_2nd((BYTE)*label) ? wc << 8 | (BYTE)*label++ : 0;
 			if (IsLower(wc)) wc -= 0x20;		/* To upper ASCII characters */
 #if FF_CODE_PAGE == 0
-			if (ExCvt && wc >= 0x80) wc = ExCvt[wc - 0x80];	/* To upper extended characters (SBCS cfg) */
+			if (!DbcTbl && wc >= 0x80)
+				wc = ff_uni2oem(upper_sfn(ff_oem2uni(wc, CODEPAGE)), CODEPAGE);
 #elif FF_CODE_PAGE < 900
-			if (wc >= 0x80) wc = ExCvt[wc - 0x80];	/* To upper extended characters (SBCS cfg) */
+			if (wc >= 0x80)
+				wc = ff_uni2oem(upper_sfn(ff_oem2uni(wc, CODEPAGE)), CODEPAGE);
 #endif
 #endif
 			if (wc == 0 || chk_chr(badchr + 0, (int)wc) || di >= (UINT)((wc >= 0x100) ? 10 : 11)) {	/* Reject invalid characters for volume label */
@@ -6903,13 +6911,7 @@ FRESULT f_setcp (
 	if (validcp[i] != cp) return FR_INVALID_PARAMETER;	/* Not found? */
 
 	CodePage = cp;
-	if (cp >= 900) {	/* DBCS */
-		ExCvt = 0;
-		DbcTbl = tables[i];
-	} else {			/* SBCS */
-		ExCvt = tables[i];
-		DbcTbl = 0;
-	}
+	DbcTbl = (cp >= 900) ? tables[i] : 0;
 	return FR_OK;
 }
 #endif	/* FF_CODE_PAGE == 0 */

@@ -9,6 +9,30 @@
 
 import re, sys
 
+
+# Five-bit codes: letters, '-', and an escape followed by a digit. Codes 30
+# and 31 terminate the list and each name, respectively.
+def pack_name(name):
+    codes = []
+    for c in name:
+        if c == '-':
+            codes.append(26)
+        elif c.isdigit():
+            codes += [27, int(c)]
+        else:
+            codes.append(ord(c) - ord('a'))
+    codes.append(31)
+    out, acc, bits = [], 0, 0
+    for code in codes:
+        acc, bits = (acc << 5) | code, bits + 5
+        while bits >= 8:
+            bits -= 8
+            out.append((acc >> bits) & 0xff)
+    if bits:
+        out.append((acc << (8 - bits)) & 0xff)
+    return ", ".join(str(x) for x in out)
+
+
 def main(argv):
     in_f = open(argv[1], "r")
     out_f = open(argv[2], "w")
@@ -124,7 +148,8 @@ def main(argv):
                 }.get(val,val)
             if opt in ("display-scroll-by-pixel", "show-dir-slash", "display-error-wide"):
                 out_f.write("#if !defined(MINIMAL_UI) || defined(FF_CFG_ALL_OPTIONS)\n")
-            out_f.write("x(%s, %s, %s)\n" % (opt, re.sub('-','_',opt), val))
+            out_f.write("x(%s, %s, %s, %s)\n" % (
+                opt, re.sub('-','_',opt), val, pack_name(opt)))
             if opt in ("display-scroll-by-pixel", "show-dir-slash", "display-error-wide"):
                 out_f.write("#endif\n")
             if target:

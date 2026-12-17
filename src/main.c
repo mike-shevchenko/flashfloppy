@@ -14,7 +14,7 @@ int EXC_reset(void) __attribute__((alias("main")));
 static const char image_a[] = "IMAGE_A.CFG";
 static const char init_image_a[] = "INIT_A.CFG";
 
-static FATFS fatfs;
+static FATFS fatfs __attribute__((section(".bss.fs_arrays")));
 static struct {
     FIL file;
     DIR dp;
@@ -55,7 +55,7 @@ static struct {
     uint8_t ffcfg_has_step_volume:1;
     uint8_t ffcfg_has_display_off_secs:1;
     uint8_t ffcfg_has_display_scroll_rate:1;
-} cfg;
+} cfg __attribute__((section(".bss.fs_arrays")));
 
 /* If TRUE, reset to start of filename when selecting a new image. 
  * If FALSE, try to maintain scroll offset when browsing through images. */
@@ -151,7 +151,8 @@ static bool_t slot_type(const char *str)
 
 /* The slot name as the display shows it: with the file extension when
  * show-filename-ext asks for it, see update_slot_show_ext(). */
-static char disp_name[sizeof(cfg.slot.name) + sizeof(cfg.slot.type) + 1];
+static char disp_name[sizeof(cfg.slot.name) + sizeof(cfg.slot.type) + 1]
+    __attribute__((section(".bss.display_arrays")));
 #ifndef MINIMAL_UI
 static bool_t disp_slash[ERR_PLACE + 1];
 #endif
@@ -190,7 +191,7 @@ struct scroll {
 static struct {
     uint16_t pause, rate;
     struct scroll v[1];
-} lcd_scroll;
+} lcd_scroll __attribute__((section(".bss.display_arrays")));
 
 /* Writes @msg to the status row. */
 static void status_write(const char *msg)
@@ -259,7 +260,8 @@ static unsigned int track_combined_cells(unsigned int wide)
 
 /* The combined rows' track as last written, in normal and half-width layouts,
  * empty while no image is in. */
-static char track_combined[2][12];
+static char track_combined[2][12]
+    __attribute__((section(".bss.display_arrays")));
 
 /* The column of row 4 where the name starts, in its layout of half width if
  * @wide: after the image's number, with an image in, on a row that leaves 8
@@ -298,14 +300,16 @@ static bool_t row4_shown(void)
 }
 
 /* The current folder's name, which rows 3 and 5 show. */
-static char disp_dir[sizeof(cfg.slot.name)];
+static char disp_dir[sizeof(cfg.slot.name)]
+    __attribute__((section(".bss.display_arrays")));
 
 /* The image and folder names scroll within the columns that their combined
  * rows leave them, each layout at its own offset. */
 static const uint8_t scroll_rows[] = { 0, 4, 3, 5, 1 };
 /* The error's message while one is shown, the image's name after it where
  * the error screen has a row for both, else "". */
-static char err_msg[17 + 2 + sizeof(disp_name)];
+static char err_msg[17 + 2 + sizeof(disp_name)]
+    __attribute__((section(".bss.display_arrays")));
 static const unsigned int scroll_gap = 4;
 struct scroll {
     uint16_t off, end;
@@ -316,7 +320,7 @@ struct scroll {
 static struct {
     uint16_t pause, rate;
     struct scroll v[2 * ARRAY_SIZE(scroll_rows)];
-} lcd_scroll;
+} lcd_scroll __attribute__((section(".bss.display_arrays")));
 
 /* Writes @s to scrolling entry @i, shifted @px pixels left, with a combined
  * row's track after it. A folder row's slash stays outside the window. */
@@ -1495,17 +1499,17 @@ static unsigned int display_order_row(char c)
     return 7;
 }
 
-/* A display-order value in the low 16 bits, its wide content mask in the next
- * 8, and the wide position mask in the highest 4. */
-static uint32_t parse_display_order(const char *p)
+/* A display-order value: the order, and through @wide the rows that are
+ * double width as well. */
+static uint16_t parse_display_order(const char *p, uint8_t *wide)
 {
     int sh = 0;
-    uint32_t order = 0;
+    uint16_t order = 0;
     unsigned int row;
-#ifndef MINIMAL_UI
-    uint16_t wide = 0;
-#endif
 
+#ifndef MINIMAL_UI
+    *wide = 0;
+#endif
     if (!strcmp(p, "default"))
         return DORD_default;
 
@@ -1515,10 +1519,8 @@ static uint32_t parse_display_order(const char *p)
         if ((p[1] == 'd') || (p[1] == 'w'))
             order |= DORD_double << sh;
 #ifndef MINIMAL_UI
-        if (p[1] == 'w') {
-            wide |= 1 << row;
-            wide |= 1 << (8 + sh / DORD_shift);
-        }
+        if (p[1] == 'w')
+            *wide |= 1 << row;
 #endif
         sh += DORD_shift;
         if ((p = strchr(p, ',')) == NULL)
@@ -1529,11 +1531,7 @@ static uint32_t parse_display_order(const char *p)
     if (sh < 16)
         order |= 0x7777 << sh;
 
-#ifndef MINIMAL_UI
-    return (order & 0xffff) | ((uint32_t)wide << 16);
-#else
-    return order & 0xffff;
-#endif
+    return order;
 }
 
 /* Ends the item that starts at @p at the next @sep, or at the end of the
@@ -1550,17 +1548,19 @@ static char *next_item(char *p, char sep)
 static void read_ff_cfg(void)
 {
     enum {
-#define x(n,o,v) FFCFG_##o,
+#define x(n,o,v,...) FFCFG_##o,
 #include "ff_cfg_defaults.h"
 #undef x
         FFCFG_nr
     };
 
-    const static char ff_cfg_opts[] =
-#define x(n,o,v) #n "\0"
+    const static char ff_cfg_opts[] = {
+        0xff,
+#define x(n,o,v,...) __VA_ARGS__,
 #include "ff_cfg_defaults.h"
 #undef x
-        ;
+        0xf0
+    };
 
     FRESULT fr;
     int option;
@@ -1858,31 +1858,30 @@ static void read_ff_cfg(void)
             break;
 
         case FFCFG_display_order: {
-            uint32_t v = parse_display_order(opts.arg);
+            uint8_t wide;
 
-            ff_cfg.display_order = v;
+            ff_cfg.display_order = parse_display_order(opts.arg, &wide);
 #ifndef MINIMAL_UI
-            ff_cfg.display_order_wide = v >> 16;
-            ff_cfg.display_order_wide_pos = v >> 24;
+            ff_cfg.display_order_wide = wide;
 #endif
             break;
         }
 
         case FFCFG_selector_display_order: {
-            uint32_t v = parse_display_order(opts.arg);
+            uint8_t wide;
 
-            ff_cfg.selector_display_order = v;
+            ff_cfg.selector_display_order = parse_display_order(opts.arg, &wide);
 #ifndef MINIMAL_UI
-            ff_cfg.selector_display_order_wide = v >> 16;
-            ff_cfg.selector_display_order_wide_pos = v >> 24;
+            ff_cfg.selector_display_order_wide = wide;
 #endif
             break;
         }
 
-        case FFCFG_osd_display_order:
-            /* FF OSD draws no row wide. */
-            ff_cfg.osd_display_order = parse_display_order(opts.arg);
+        case FFCFG_osd_display_order: {
+            uint8_t wide; /* FF OSD draws no row wide */
+            ff_cfg.osd_display_order = parse_display_order(opts.arg, &wide);
             break;
+        }
 
         case FFCFG_osd_columns:
             ff_cfg.osd_columns = strtol(opts.arg, NULL, 10);
@@ -2314,6 +2313,20 @@ static void native_get_slot_map(bool_t sorted_only)
 #define CFG_READ_SLOT_NR  1 /* Read slot number afresh from config */
 #define CFG_WRITE_SLOT_NR 2 /* Write new slot number to config */
 
+static void image_a_open(void)
+{
+    fatfs.cdir = cfg.cfg_cdir;
+    F_open(&fs->file, image_a, FA_READ|FA_WRITE);
+    printk("Before: "); dump_file();
+}
+
+static void image_a_close(void)
+{
+    printk("After: "); dump_file();
+    F_close(&fs->file);
+    fatfs.cdir = cfg.cur_cdir;
+}
+
 static void native_update(uint8_t slot_mode)
 {
     int i;
@@ -2323,9 +2336,7 @@ static void native_update(uint8_t slot_mode)
 
     if (slot_mode == CFG_WRITE_SLOT_NR) {
         char *p, *q;
-        fatfs.cdir = cfg.cfg_cdir;
-        F_open(&fs->file, image_a, FA_READ|FA_WRITE);
-        printk("Before: "); dump_file();
+        image_a_open();
         /* Read final section of the file. */
         if (f_size(&fs->file) > sizeof(fs->buf))
             F_lseek(&fs->file, f_size(&fs->file) - sizeof(fs->buf));
@@ -2375,9 +2386,7 @@ static void native_update(uint8_t slot_mode)
                     strnlen(fs->fp.fname, sizeof(fs->fp.fname)), NULL);
         }
         F_truncate(&fs->file);
-        printk("After: "); dump_file();
-        F_close(&fs->file);
-        fatfs.cdir = cfg.cur_cdir;
+        image_a_close();
         cfg.ima_ej_flag = FALSE;
     }
     
@@ -2439,9 +2448,7 @@ static void ima_mark_ejected(bool_t ej)
     if (cfg.hxc_mode || (cfg.ima_ej_flag == ej))
         return;
 
-    fatfs.cdir = cfg.cfg_cdir;
-    F_open(&fs->file, image_a, FA_READ|FA_WRITE);
-    printk("Before: "); dump_file();
+    image_a_open();
     if (ej) {
         F_lseek(&fs->file, f_size(&fs->file));
         F_write(&fs->file, "\\EJ", 3, NULL);
@@ -2449,19 +2456,40 @@ static void ima_mark_ejected(bool_t ej)
         F_lseek(&fs->file, max_t(int, f_size(&fs->file)-3, 0));
         F_truncate(&fs->file);
     }
-    printk("After: "); dump_file();
-    F_close(&fs->file);
-    fatfs.cdir = cfg.cur_cdir;
+    image_a_close();
     cfg.ima_ej_flag = ej;
+}
+
+struct hxc_config {
+    struct hxcsdfe_cfg cfg;
+    struct v1_slot v1_slot;
+    struct v2_slot v2_slot;
+};
+
+static void hxc_write_config(struct hxc_config *hxc)
+{
+    F_lseek(&fs->file, 0);
+    F_write(&fs->file, &hxc->cfg, sizeof(hxc->cfg), NULL);
+}
+
+static void hxc_read_slot(struct hxc_config *hxc, uint32_t off, bool_t v1)
+{
+    F_lseek(&fs->file, off);
+    if (v1) {
+        F_read(&fs->file, &hxc->v1_slot, sizeof(hxc->v1_slot), NULL);
+        memcpy(&hxc->v2_slot.type, &hxc->v1_slot.name[8], 3);
+        memcpy(&hxc->v2_slot.attributes, &hxc->v1_slot.attributes, 1+4+4+17);
+        hxc->v2_slot.name[17] = '\0';
+    } else {
+        F_read(&fs->file, &hxc->v2_slot, sizeof(hxc->v2_slot), NULL);
+    }
+    fix_hxc_short_slot(&hxc->v2_slot);
+    slot_from_short_slot(&cfg.slot, &hxc->v2_slot);
 }
 
 static void hxc_cfg_update(uint8_t slot_mode)
 {
-    struct _hxc {
-        struct hxcsdfe_cfg cfg;
-        struct v1_slot v1_slot;
-        struct v2_slot v2_slot;
-    } *hxc = (struct _hxc *)fs->buf;
+    struct hxc_config *hxc = (struct hxc_config *)fs->buf;
     BYTE mode = FA_READ;
     int i;
 
@@ -2519,15 +2547,12 @@ static void hxc_cfg_update(uint8_t slot_mode)
 
     switch (hxc->cfg.signature[9]-'0') {
 
-    case 1: {
+    case 1:
         if (slot_mode != CFG_READ_SLOT_NR) {
             /* Keep the already-configured slot number. */
             hxc->cfg.slot_index = cfg.slot_nr;
-            if (slot_mode == CFG_WRITE_SLOT_NR) {
-                /* Update the config file with new slot number. */
-                F_lseek(&fs->file, 0);
-                F_write(&fs->file, &hxc->cfg, sizeof(hxc->cfg), NULL);
-            }
+            if (slot_mode == CFG_WRITE_SLOT_NR)
+                hxc_write_config(hxc);
         }
         cfg.slot_nr = hxc->cfg.slot_index;
         if (hxc->cfg.index_mode)
@@ -2538,28 +2563,17 @@ static void hxc_cfg_update(uint8_t slot_mode)
             memset(&cfg.slot_map, 0xff, sizeof(cfg.slot_map));
         }
         /* Slot mode: read current slot file info. */
-        if (cfg.slot_nr == 0) {
+        if (cfg.slot_nr == 0)
             slot_from_short_slot(&cfg.slot, &cfg.autoboot);
-        } else {
-            F_lseek(&fs->file, 1024 + cfg.slot_nr*128);
-            F_read(&fs->file, &hxc->v1_slot, sizeof(hxc->v1_slot), NULL);
-            memcpy(&hxc->v2_slot.type, &hxc->v1_slot.name[8], 3);
-            memcpy(&hxc->v2_slot.attributes, &hxc->v1_slot.attributes,
-                   1+4+4+17);
-            hxc->v2_slot.name[17] = '\0';
-            fix_hxc_short_slot(&hxc->v2_slot);
-            slot_from_short_slot(&cfg.slot, &hxc->v2_slot);
-        }
+        else
+            hxc_read_slot(hxc, 1024 + cfg.slot_nr*128, TRUE);
         break;
-    }
 
     case 2:
         if (slot_mode != CFG_READ_SLOT_NR) {
             hxc->cfg.cur_slot_number = cfg.slot_nr;
-            if (slot_mode == CFG_WRITE_SLOT_NR) {
-                F_lseek(&fs->file, 0);
-                F_write(&fs->file, &hxc->cfg, sizeof(hxc->cfg), NULL);
-            }
+            if (slot_mode == CFG_WRITE_SLOT_NR)
+                hxc_write_config(hxc);
         }
         cfg.slot_nr = hxc->cfg.cur_slot_number;
         if (hxc->cfg.index_mode)
@@ -2578,11 +2592,9 @@ static void hxc_cfg_update(uint8_t slot_mode)
         if (cfg.slot_nr == 0) {
             slot_from_short_slot(&cfg.slot, &cfg.autoboot);
         } else if (slot_valid(cfg.slot_nr)) {
-            F_lseek(&fs->file, hxc->cfg.slots_position*512
-                    + cfg.slot_nr*64*hxc->cfg.number_of_drive_per_slot);
-            F_read(&fs->file, &hxc->v2_slot, sizeof(hxc->v2_slot), NULL);
-            fix_hxc_short_slot(&hxc->v2_slot);
-            slot_from_short_slot(&cfg.slot, &hxc->v2_slot);
+            hxc_read_slot(hxc, hxc->cfg.slots_position*512
+                          + cfg.slot_nr*64*hxc->cfg.number_of_drive_per_slot,
+                          FALSE);
         } else {
             memset(&cfg.slot, 0, sizeof(cfg.slot));
         }

@@ -16,7 +16,7 @@
 #define USB_IRQ 67
 void IRQ_67(void) __attribute__((alias("IRQ_usb")));
 
-USB_OTG_CORE_HANDLE USB_OTG_Core;
+USB_OTG_CORE_HANDLE USB_OTG_Core __attribute__((section(".bss.usb_core")));
 
 void USB_OTG_BSP_Init(USB_OTG_CORE_HANDLE *pdev)
 {

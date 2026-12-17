@@ -320,6 +320,51 @@ TEST(names_key)
     CHECK(charset_key('z') < charset_key(ff_uni2oem(0x410, 0)));
 }
 
+static void check_pattern(const char *pattern, const char *name,
+                          const char *want, uint8_t codepage, bool_t matches)
+{
+    DIR dp;
+    FILINFO fno;
+
+    drive_reset();
+    ff_cfg.short_name_codepage = codepage;
+    drive_add(name, "x", 1);
+    drive_mount();
+    if (matches) {
+        REQUIRE(f_opendir(&dp, "") == FR_OK);
+        REQUIRE(f_readdir(&dp, &fno) == FR_OK);
+        CHECK_EQ((uint8_t)fno.fname[1], (uint8_t)want[1]);
+        CHECK_STR(fno.fname, want);
+        f_closedir(&dp);
+    }
+    REQUIRE(f_findfirst(&dp, &fno, "", pattern) == FR_OK);
+    CHECK_EQ(fno.fname[0] != '\0', matches);
+    if (matches)
+        CHECK_STR(fno.fname, want);
+    f_closedir(&dp);
+}
+
+TEST(names_case_matching)
+{
+    CHECK_EQ(ff_oem2uni(0xa2, 437), 0x00e4);
+    CHECK_EQ(ff_oem2uni(0x82, 437), 0x00c4);
+    CHECK_EQ(ff_uni2oem(0x00c4, 437), 0x82);
+
+    check_pattern("DSKA*.IMG", "DSKA0000.IMG", "DSKA0000.IMG", CODEPAGE_437, TRUE);
+    check_pattern("dska*.img", "DSKA0000.IMG", "DSKA0000.IMG", CODEPAGE_437, TRUE);
+
+    /* Accented Latin letters remain case-sensitive on every target. */
+    check_pattern("K\x82SE.IMG", "K\x84SE.IMG", "", CODEPAGE_437, FALSE);
+    check_pattern("K\xa2SE.IMG", "K\x8eSE.IMG", "", CODEPAGE_437, FALSE);
+
+    /* The same accented letter matches, but plain A does not. */
+    check_pattern("K\xa3SE.IMG", "K\x85SE.IMG", "K\xa3SE.IMG", CODEPAGE_437, TRUE);
+    check_pattern("KASE.IMG", "K\x85SE.IMG", "", CODEPAGE_437, FALSE);
+
+    /* CP866's AGAT in capitals matches a pattern in small letters. */
+    check_pattern("\xc1\xc7\xc1\xd4.dsk", AGAT_866 ".DSK", AGAT ".DSK", CODEPAGE_866, TRUE);
+}
+
 /*
  * Local variables:
  * mode: C

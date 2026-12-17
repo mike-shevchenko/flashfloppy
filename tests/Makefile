@@ -42,14 +42,13 @@ endif
 
 # The firmware half: the sources under test, as they are, with ffemu's
 # host-build headers.
-FW_SRCS := fs.c fs_hint.c volume.c cache.c crc.c string.c util.c
+FW_SRCS := fs.c fs_hint.c volume.c cache.c crc.c string.c util.c config.c
 FW_SRCS += fatfs/ff.c charset.c
 FW_SRCS += image/image.c image/adf.c image/dsk.c image/hfe.c image/img.c
 FW_SRCS += image/da.c image/dummy.c image/mfm.c image/apple2.c
 FW_SRCS += floppy.c
 TEST_SRCS := harness.c floppy_env.c test_floppy.c test_flux.c
-TEST_SRCS += test_logfile.c
-TEST_SRCS += test_names.c
+TEST_SRCS += test_logfile.c test_names.c
 ifneq ($(TARGET),apple2)
 TEST_SRCS += test_img.c test_util.c test_fatimg.c
 endif
@@ -100,7 +99,7 @@ $(OUT)/ff_cfg_defaults.h: $(ROOT)/examples/FF.CFG $(ROOT)/scripts/mk_config.py
 	@mkdir -p $(dir $@)
 	$(Q)$(PYTHON) $(ROOT)/scripts/mk_config.py $< $@
 
-$(OUT)/test/harness.o: $(OUT)/ff_cfg_defaults.h
+$(OUT)/test/harness.o $(OUT)/test/test_util.o: $(OUT)/ff_cfg_defaults.h
 
 # As in ffemu/Makefile: the floppy code of the logfile level keeps the Apple2
 # stepper phases on the release's pins.

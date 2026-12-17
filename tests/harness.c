@@ -16,7 +16,7 @@
 const struct ff_cfg dfl_ff_cfg = {
     .version = FFCFG_VERSION,
     .size = sizeof(struct ff_cfg),
-#define x(n,o,v) .o = v,
+#define x(n,o,v,...) .o = v,
 #include "ff_cfg_defaults.h"
 #undef x
 };
@@ -441,11 +441,6 @@ void fatfs_from_slot(FIL *file, const struct slot *slot, BYTE mode)
 bool_t get_img_cfg(struct slot *slot)
 {
     return FALSE;
-}
-
-int get_next_opt(struct opts *opts)
-{
-    return OPT_eof;
 }
 
 /*

@@ -35,6 +35,27 @@ TEST(util_fresult_hint)
     CHECK_STR(fresult_hint(FR_PATH_TOO_DEEP + 1), "");
 }
 
+TEST(util_packed_word_index)
+{
+    static const char opts[] = {
+        0xff,
+#define x(n,o,v,...) __VA_ARGS__,
+#include "ff_cfg_defaults.h"
+#undef x
+        0xf0
+    };
+    unsigned int i = 0;
+
+#define x(n,o,v,...) CHECK_EQ(word_index(#n, opts), i++);
+#include "ff_cfg_defaults.h"
+#undef x
+    CHECK_EQ(word_index("", opts), i);
+    CHECK_EQ(word_index("not-an-option", opts), i);
+    CHECK_EQ(word_index("interface-x", opts), i);
+    CHECK_EQ(word_index("interfac", opts), i);
+    CHECK_EQ(word_index("pin0", opts), i);
+}
+
 TEST(util_snprintf)
 {
     char s[32];
