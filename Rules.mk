@@ -40,6 +40,16 @@ ifeq ($(target),bootloader)
 override level=prod
 endif
 
+# Multi is the fullest target: optimize it across files at link time,
+# inlining no small function that is not called once or declared inline.
+ifeq ($(target),multi)
+FLAGS += -flto -fno-inline-small-functions
+# A call not inlined hides its effects on memory from the caller, as it
+# does without LTO.
+FLAGS += -fno-ipa-reference -fno-ipa-pure-const
+# TODO: Add -fno-ipa-modref once the toolchain is GCC 11 or later.
+endif
+
 ## AT32F435
 else ifeq ($(mcu),at32f435)
 FLAGS += -mcpu=cortex-m4
@@ -109,8 +119,13 @@ build.o: $(OBJS)
 	@echo CPP $@
 	$(CC) -P -E $(AFLAGS) $< -o $@
 
+# The asm of a naked function hides what it calls and touches from the
+# compiler, which must be told to assume nothing of it by noipa.
 %.elf: $(OBJS) %.ld $(SRCDIR)/Makefile
 	@echo LD $@
+	@if grep -rnE '[(,] *naked *[),]' --include='*.[ch]' $(ROOT)/src \
+	    $(ROOT)/inc | grep -v noipa; then \
+	    echo "Naked function without noipa" >&2; false; fi
 	$(CC) $(LDFLAGS) -T$(*F).ld $(OBJS) -o $@
 	chmod a-x $@
 
