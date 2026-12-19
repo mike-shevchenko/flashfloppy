@@ -4,9 +4,14 @@
  * USB-flash update bootloader for main firmware.
  * 
  * Procedure:
- *  - Press both Gotek buttons to start the update process.
- *  - Requires a USB flash drive containing exactly one update file
- *    named "FF_Gotek*.upd" (* = wildcard).
+ *  - Press both Gotek buttons, or let main firmware request the update with
+ *    FF_UPD.FLG. It deletes the flag before resetting, so the request is
+ *    made only once and needs no button press in the bootloader.
+ *  - Requires a USB flash drive containing exactly one update file named
+ *    "flashfloppy-*.upd" (or legacy "FF_Gotek*.upd" where supported).
+ *  - Preallocated FF_UPD.TXT reports PENDING, then OK or the error code and
+ *    explanation. Only its first sector is overwritten; the FAT and its
+ *    allocation stay unchanged.
  * 
  * Status messages:
  *  uPd -> Waiting for buttons to release
@@ -298,6 +303,28 @@ static enum fail_code find_update_entry(FIL *fp, UINT *p_off, UINT *p_sz)
     return FC_bad_file;
 }
 
+static void write_report_file(const char *name, const char *msg)
+{
+    FIL file;
+    LBA_t sector;
+    UINT nr;
+
+    if (f_open(&file, name, FA_READ) != FR_OK)
+        return;
+    /* A partial read records the sector; a whole-sector read need not. */
+    if ((f_read(&file, buf, 1, &nr) != FR_OK) || (nr != 1) || !file.sect) {
+        f_close(&file);
+        return;
+    }
+    sector = file.sect;
+    f_close(&file);
+
+    memset(buf, 0, 512);
+    if (msg)
+        snprintf((char *)buf, 512, "%s\r\n", msg);
+    disk_write(0, buf, sector, 1);
+}
+
 int update(void *unused)
 {
     /* FatFS state, local to this function, but off stack. */
@@ -307,6 +334,7 @@ int update(void *unused)
     FIL *fp = &file;
     UINT off, sz;
 
+    write_report_file("FF_UPD.TXT", "PENDING");
     fail_code = find_update_file(update_fname, sizeof(update_fname),
                                  "flashfloppy-*.upd");
 #if MCU == MCU_stm32f105
@@ -330,6 +358,11 @@ int update(void *unused)
 fail:
     canary_check();
     return 0;
+}
+
+static void write_update_report(FRESULT fres, const char *msg)
+{
+    write_report_file("FF_UPD.TXT", (fres || fail_code) ? msg : "OK");
 }
 
 static void display_setting(bool_t on)
@@ -377,7 +410,7 @@ static void wait_buttons(uint8_t level)
 
 int main(void)
 {
-    char msg[20];
+    static char msg[80];
     FRESULT fres;
     bool_t update_requested, from_firmware;
 
@@ -462,26 +495,28 @@ int main(void)
 
     if (fres || fail_code) {
 
+        static const char * const fail_hint[] = {
+            [FC_no_file] = "No .upd file",
+            [FC_multiple_files] = "Multiple upd",
+            [FC_bad_file] = "Invalid upd",
+            [FC_bad_crc] = "Corrupt upd",
+            [FC_bad_prg] = "Flash failed"
+        };
+
         /* An error occurred. Report it on the display. */
         if (fres)
             snprintf(msg, sizeof(msg), "F%02u", fres);
         else
             snprintf(msg, sizeof(msg), "E%02u", fail_code);
         msg_display(msg);
+        /* What it means as well, over the whole row and in FF_UPD.TXT. */
+        snprintf(msg + 3, sizeof(msg) - 3, " %s",
+                 fres ? fresult_hint(fres) : fail_hint[fail_code]);
         if (display_type == DT_LCD_OLED) {
-            /* What it means as well, over the whole row. */
-            static const char * const fail_hint[] = {
-                [FC_no_file] = "No .upd file",
-                [FC_multiple_files] = "Multiple upd",
-                [FC_bad_file] = "Invalid upd",
-                [FC_bad_crc] = "Corrupt upd",
-                [FC_bad_prg] = "Flash failed"
-            };
-            snprintf(msg + 3, sizeof(msg) - 3, " %s",
-                     fres ? fresult_hint(fres) : fail_hint[fail_code]);
             lcd_write(0, 1, -1, msg);
             lcd_sync();
         }
+        write_update_report(fres, msg);
 
         /* If we had modified flash, fully erase the main firmware area. */
         if (old_firmware_erased)
@@ -494,6 +529,7 @@ int main(void)
 
         /* No errors. */
         printk("Success!\n");
+        write_update_report(0, NULL);
 
     }
 
