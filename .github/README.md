@@ -149,6 +149,8 @@ For connecting multiple drives, see the specialized adapter board [agat-disk-hub
 
 If the currently installed firmware supports one-shot update requests, an empty `FF_UPD.FLG` beside the `.upd` starts the update after a power cycle instead. The firmware deletes the flag before entering the bootloader, so the request happens only once.
 
+For a machine-readable result, also place a preallocated `FF_UPD.TXT` of at least 512 bytes beside the update. Its first sector reports `PENDING`, then `OK` or the error code and explanation, without changing the file allocation or the FAT.
+
 After updating the firmware, perform Factory Reset to enjoy the new capabilities of host auto-detection and UI improvements. Note that most features of the old behavior are still available via the settings in `FF.CFG`, just the new defaults define new improved behavior.
 
 ---------------------------------------------------------------------------------------------------
