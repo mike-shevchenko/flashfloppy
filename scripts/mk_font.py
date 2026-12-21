@@ -39,14 +39,15 @@ latin = [
 russian = [ord(bytes([c]).decode("koi8_r")) for c in range(0xc0, 0x100)]
 square = 0x25a1
 
-# In 7x8, six rightmost columns of each glyph are stored directly; the decoder
-# supplies left padding and synthesizes the underscore. Other fonts store each
+# The left column is checked and omitted in reduced 6x16 and 7x8 fonts;
+# packed_w in struct oled_font records the stored width. Reduced 6x16 allows
+# only Cyrillic De's 0x3800 left column, synthesized by the decoder. In 7x8,
+# six right columns are stored directly and the underscore is synthesized. Other fonts store each
 # glyph's used rows after a header byte, the first row << 4 | the number of
-# rows - 1, each row the glyph's width in bits, column 0 first, packed end to
-# end. Identical glyphs share data. Literals and matches of up to 66 bytes
-# within the previous 512 compress the stream; two 12-bit offsets take three
-# bytes. struct oled_font ties the arrays and dimensions; the generated file is
-# compiled with the firmware's decls.h included.
+# rows - 1, each row the stored width in bits, column 0 first, packed end to
+# end. Identical glyphs share data. An optimal parse uses literals and matches
+# of up to 66 bytes within the previous 512; two 12-bit offsets take three
+# bytes. The generated file is compiled with the firmware's decls.h included.
 
 def codes_of(extent):
     """The code points of a font of extent @extent, in glyph order."""
@@ -189,25 +190,27 @@ def read_font(path):
     columns as 16-bit values, bit 0 the top pixel."""
     with open(path) as f:
         text = f.read()
-    metrics = re.search(r"= \{ (\d+), (\d+),", text)
-    width, height = int(metrics.group(1)), int(metrics.group(2))
+    metrics = re.search(r"= \{ (\d+), (\d+), (\d+),", text)
+    width, height, packed_width = (int(metrics.group(i)) for i in (1, 2, 3))
     arrays = {m.group(1): [int(x, 16) for x in re.findall(
         r"0x([0-9a-f]+)", m.group(2))] for m in re.finditer(
         r"(\w+)\[\] aligned\(4\) = \{(.*?)\};", text, re.S)}
     data = bytes(arrays[[k for k in arrays if k.endswith("_data")][0]])
     off_arrays = [k for k in arrays if k.endswith("_off")]
     if not off_arrays:
-        if (width != 7) or (height != 8) or (len(data) % 6):
+        if ((width != 7) or (height != 8) or (packed_width != 6)
+                or (len(data) % packed_width)):
             raise ValueError(path + ": malformed raw 7x8 font")
         codes_by_count = {len(codes_of("cyr")): "cyr",
                           len(codes_of("ascii")): "ascii"}
-        extent = codes_by_count.get(len(data) // 6)
+        extent = codes_by_count.get(len(data) // packed_width)
         if extent is None:
             raise ValueError(path + ": unknown raw 7x8 font extent")
         glyphs = {}
         for index, code in enumerate(codes_of(extent)):
-            glyphs[code] = ([0x80] * 7 if code == ord("_")
-                            else [0] + list(data[index * 6:(index + 1) * 6]))
+            glyphs[code] = ([0x80] * 7 if code == ord("_") else
+                            [0] + list(data[index * packed_width:
+                                            (index + 1) * packed_width]))
         return glyphs
     packed_offs = arrays[off_arrays[0]]
     extent = {(len(ascii_codes + russian) + 1) * 3 // 2: "cyr",
@@ -220,8 +223,13 @@ def read_font(path):
     assert len(codes) == len(offs)
     glyphs = {}
     for code, off in zip(codes, offs):
-        raw = lz_decompress_glyph(data, off, width)
-        cols = cols_of(unpack(raw, width), width)
+        raw = lz_decompress_glyph(data, off, packed_width)
+        cols = cols_of(unpack(raw, packed_width), packed_width)
+        if packed_width != width:
+            cols = ([0] + cols[:packed_width]
+                    + [0] + cols[packed_width:])
+            if code == 0x0414:
+                cols[width] = 0x38
         glyphs[code] = [cols[x] | cols[width + x] << 8 for x in range(width)]
     return glyphs
 
@@ -480,14 +488,24 @@ def write_c(generator, name, codes, glyphs, width, height):
                 out_f.write("    " + "".join("0x%02x, " % b for b in data[i:i+16])
                             + "\n")
             out_f.write("};\n\n")
-            out_f.write("const struct oled_font %s = { %u, %u, 0, %s_data };\n"
+            out_f.write("const struct oled_font %s = { %u, %u, 6, 0, %s_data };\n"
                         % (name, width, height, name))
         return
+    narrow_6x16 = ((width, height) == (6, 16) and codes != codes_of(""))
+    stored_width = 5 if narrow_6x16 else width
     data, raw_offs, starts, segments = bytearray(), [], {}, []
     for n, code in enumerate(codes):
         char = list(glyphs.get(code, glyphs[square]))
         rows = [(c >> (8 - width)) & ((1 << width) - 1) for c in char]
-        packed = pack(rows, width)
+        if narrow_6x16:
+            cols = cols_of(rows, width)
+            left = cols[0] | cols[width] << 8
+            expected_left = 0x3800 if code == 0x0414 else 0
+            if left != expected_left:
+                raise ValueError("%s: U+%04X has unexpected 6x16 left column"
+                                 % (name, code))
+        rows = [row & ((1 << stored_width) - 1) for row in rows]
+        packed = pack(rows, stored_width)
         if packed in starts:
             raw_offs.append(starts[packed])
             continue
@@ -519,8 +537,8 @@ def write_c(generator, name, codes, glyphs, width, height):
             out_f.write("    " + "".join("0x%02x, " % o for o in packed_offs[i:i+12])
                         + "\n")
         out_f.write("};\n\n")
-        out_f.write("const struct oled_font %s = { %u, %u, %s_off, %s_data };\n"
-                    % (name, width, height, name, name))
+        out_f.write("const struct oled_font %s = { %u, %u, %u, %s_off, %s_data };\n"
+                    % (name, width, height, stored_width, name, name))
 
 
 def main(argv):

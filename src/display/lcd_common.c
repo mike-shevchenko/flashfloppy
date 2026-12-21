@@ -483,18 +483,18 @@ static void oled_font_glyph(const struct oled_font *f, unsigned int g,
     const uint8_t *p = f->data, *off = f->off, *end;
     uint8_t raw[17];
     static uint8_t history[512] __attribute__((section(".bss.display_arrays")));
-    unsigned int h = 0, out = 0, expected = 0, w = f->w;
+    unsigned int h = 0, out = 0, expected = 0, w = f->w, pw = f->packed_w;
     unsigned int x, y, row, bits = 0, nbits = 0, top, nr;
     bool_t capture = FALSE;
 
     if (off == NULL) {
         if (g == ('_' - 0x20)) {
-            memset(cols, 0x80, 7);
+            memset(cols, 0x80, w);
         } else {
             cols[0] = 0;
-            memcpy(cols + 1, p + g * 6, 6);
+            memcpy(cols + 1, p + g * pw, pw);
         }
-        memset(cols + 7, 0, 7);
+        memset(cols + w, 0, w);
         return;
     }
     off += (g >> 1) * 3;
@@ -520,7 +520,7 @@ static void oled_font_glyph(const struct oled_font *f, unsigned int g,
             if (capture) {
                 raw[out++] = value;
                 if (out == 1)
-                    expected = 1 + ((((raw[0] & 15) + 1) * w + 7) >> 3);
+                    expected = 1 + ((((raw[0] & 15) + 1) * pw + 7) >> 3);
                 if (out == expected)
                     goto unpack_glyph;
             }
@@ -533,16 +533,18 @@ unpack_glyph:
     nr = (*p++ & 15) + 1;
     memset(cols, 0, 2*w);
     for (y = top; y < top + nr; y++) {
-        while (nbits < w) {
+        while (nbits < pw) {
             bits = (bits << 8) | *p++;
             nbits += 8;
         }
-        nbits -= w;
-        row = (bits >> nbits) & ((1u << w) - 1);
-        for (x = 0; x < w; x++)
-            if (row & (1u << (w - 1 - x)))
-                cols[x + (y >> 3) * w] |= 1u << (y & 7);
+        nbits -= pw;
+        row = (bits >> nbits) & ((1u << pw) - 1);
+        for (x = 0; x < pw; x++)
+            if (row & (1u << (pw - 1 - x)))
+                cols[x + (w - pw) + (y >> 3) * w] |= 1u << (y & 7);
     }
+    if ((pw == 5) && (g == 131)) /* Cyrillic De */
+        cols[w] = 0x38;
 }
 
 #if OLED_SPINNER_ENABLED
