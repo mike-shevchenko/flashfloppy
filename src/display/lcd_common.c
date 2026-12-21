@@ -488,12 +488,8 @@ static void oled_font_glyph(const struct oled_font *f, unsigned int g,
     bool_t capture = FALSE;
 
     if (off == NULL) {
-        if (g == ('_' - 0x20)) {
-            memset(cols, 0x80, w);
-        } else {
-            cols[0] = 0;
-            memcpy(cols + 1, p + g * pw, pw);
-        }
+        memcpy(cols + 1, p + g * pw, pw);
+        cols[0] = (g == ('_' - 0x20)) ? 0x80 : 0;
         memset(cols + w, 0, w);
         return;
     }
