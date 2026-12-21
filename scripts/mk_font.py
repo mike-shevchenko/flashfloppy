@@ -90,42 +90,58 @@ def unpack(data, width):
         bits >>= width
     return rows
 
+def lz_plan(data, start, end):
+    """Optimal (length, distance) tokens; zero distance marks a literal run."""
+    count = end - start
+    costs = [0] * (count + 1)
+    choices = [None] * count
+    for pos in range(end - 1, start - 1, -1):
+        offset = pos - start
+        best_cost = 2 * count + 1
+        best_choice = None
+        for length in range(1, min(128, end - pos) + 1):
+            cost = 1 + length + costs[offset + length]
+            if cost < best_cost:
+                best_cost, best_choice = cost, (length, 0)
+        distances = [0] * 67
+        for distance in range(1, min(pos, 512) + 1):
+            length = 0
+            while (length < 66 and pos + length < end
+                   and data[pos + length] == data[pos + length - distance]):
+                length += 1
+            for match_length in range(3, length + 1):
+                distances[match_length] = distance
+        for length, distance in enumerate(distances):
+            if distance:
+                cost = 2 + costs[offset + length]
+                if cost < best_cost:
+                    best_cost, best_choice = cost, (length, distance)
+        costs[offset] = best_cost
+        choices[offset] = best_choice
+    tokens = []
+    pos = start
+    while pos < end:
+        length, distance = choices[pos - start]
+        tokens.append((length, distance))
+        pos += length
+    return tokens
+
+
 def lz_compress(data, bounds):
     """Compress @data at glyph @bounds, retaining offsets to each glyph."""
     out = bytearray()
     offsets = {}
-    literals = bytearray()
-
-    def flush():
-        nonlocal literals
-        while literals:
-            part, literals = literals[:128], literals[128:]
-            out.append(len(part) - 1)
-            out.extend(part)
-
     for start, end in zip(bounds, bounds[1:] + [len(data)]):
-        flush()
         offsets[start] = len(out)
-        i = start
-        while i < end:
-            best_len, best_distance = 0, 0
-            for distance in range(1, min(i, 512) + 1):
-                length = 0
-                while (length < 66 and i + length < end
-                       and data[i + length] == data[i + length - distance]):
-                    length += 1
-                if length > best_len:
-                    best_len, best_distance = length, distance
-            if best_len >= 3:
-                flush()
-                out.extend((0x80 | ((best_len - 3) << 1)
-                            | ((best_distance - 1) >> 8),
-                            (best_distance - 1) & 0xff))
-                i += best_len
+        pos = start
+        for length, distance in lz_plan(data, start, end):
+            if distance:
+                out.extend((0x80 | ((length - 3) << 1)
+                            | ((distance - 1) >> 8), (distance - 1) & 0xff))
             else:
-                literals.append(data[i])
-                i += 1
-    flush()
+                out.append(length - 1)
+                out.extend(data[pos:pos + length])
+            pos += length
     return bytes(out), offsets
 
 
