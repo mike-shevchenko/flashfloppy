@@ -100,6 +100,17 @@ class FontImages(unittest.TestCase):
                         self.assertFalse(any(cells[cell]),
                                          "cell 0x%02x is not blank" % cell)
 
+    def test_7x8_underscore_validation(self):
+        """Raw 7x8 conversion rejects an unexpected underscore glyph."""
+        png = os.path.join(ROOT, "fonts", "7x8.png")
+        codes = mk_font.codes_of("cyr")
+        glyphs, width, height = mk_font.read_png_font(png, codes)
+        glyphs[ord("_")][7] = 0
+        with tempfile.TemporaryDirectory() as tmp:
+            output = os.path.join(tmp, "oled_font_7x8")
+            with self.assertRaisesRegex(ValueError, "seven 0x80 columns"):
+                mk_font.write_c("test", output, codes, glyphs, width, height)
+
     def test_c_conversion(self):
         """Packed C fonts contain exactly the PNG's glyphs."""
         script = os.path.join(ROOT, "scripts", "mk_font.py")

@@ -480,14 +480,26 @@ static const struct oled_font *oled_active_font(void)
 static void oled_font_glyph(const struct oled_font *f, unsigned int g,
                             uint8_t *cols)
 {
-    const uint8_t *p = f->data, *off = f->off + (g >> 1) * 3;
-    const uint8_t *end = p + ((g & 1) ? (off[1] >> 4 | off[2] << 4)
-        : (off[0] | (off[1] & 15) << 8));
+    const uint8_t *p = f->data, *off = f->off, *end;
     uint8_t raw[17];
     static uint8_t history[512] __attribute__((section(".bss.display_arrays")));
     unsigned int h = 0, out = 0, expected = 0, w = f->w;
     unsigned int x, y, row, bits = 0, nbits = 0, top, nr;
     bool_t capture = FALSE;
+
+    if (off == NULL) {
+        if (g == ('_' - 0x20)) {
+            memset(cols, 0x80, 7);
+        } else {
+            cols[0] = 0;
+            memcpy(cols + 1, p + g * 6, 6);
+        }
+        memset(cols + 7, 0, 7);
+        return;
+    }
+    off += (g >> 1) * 3;
+    end = p + ((g & 1) ? (off[1] >> 4 | off[2] << 4)
+        : (off[0] | (off[1] & 15) << 8));
 
     /* Rebuild the 512-byte history, then this glyph's packed bytes. */
     for (;;) {
