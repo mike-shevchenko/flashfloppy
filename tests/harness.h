@@ -49,6 +49,7 @@ FATFS *drive_mount_from(int (*read)(void *buf, unsigned long sec,
                                     unsigned int count));
 
 extern struct image *im;
+extern uint32_t drive_read_count;
 
 /* Mounts a file of the drive as the floppy code does: FR_OK, or the error
  * that image_open() gave, FR_BAD_IMAGE when no handler took it. */

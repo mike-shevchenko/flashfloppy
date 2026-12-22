@@ -111,6 +111,17 @@ struct hfe_image {
         uint16_t off, len;
         bool_t dirty;
     } write_batch;
+    uint32_t addr_off[16], data_off[16];
+    bool_t field_map_valid;
+    bool_t shared_map_valid;
+    unsigned int write_sector;
+    struct {
+        uint32_t start;
+        uint32_t bc_start;
+        uint16_t nr;
+        uint8_t acc, nbits;
+        bool_t lost;
+    } a2_write;
 };
 
 struct qd_image {
@@ -188,6 +199,8 @@ struct apple2_image {
     bool_t nic; /* streamed by the sector, as .nic blocks */
     bool_t dsk; /* sectors of 256 bytes, made into .nic blocks */
     const uint8_t *file_sec; /* the file's sector for each physical one */
+    uint32_t addr_off[16], data_off[16];
+    bool_t field_map_valid;
     struct {
         uint32_t start; /* stream bit where the write began */
         uint16_t nr; /* nibbles decoded so far */
@@ -221,6 +234,14 @@ struct image_bufs {
     struct image_buf read_data;
 };
 
+struct apple2_field_map {
+    uint32_t *addr_off, *data_off;
+    uint32_t address_cell, address_nibbles, nib_count;
+    int cur;
+    uint8_t odd, prev0, prev1;
+    bool_t have_address;
+};
+
 struct image {
     /* Handler for currently-selected type of disk image. */
     const struct image_handler *disk_handler;
@@ -243,7 +264,7 @@ struct image {
         uint32_t bc_end; /* Final bitcell buffer index */
         uint16_t dma_end; /* Final DMA buffer index */
         uint16_t track; /* Track written to */
-    } write[8];
+    } write[64];
     uint16_t wr_cons, wr_bc, wr_prod;
 
     /* Info about current track. */
@@ -268,6 +289,7 @@ struct image {
         struct directaccess da;
     };
 
+    struct apple2_field_map a2_map;
     struct slot *slot;
 };
 
@@ -320,6 +342,19 @@ void image_open(struct image *im, struct slot *slot, DWORD *cltbl);
 
 /* Extend a trunated image file. */
 void image_extend(struct image *im);
+
+#if TARGET_SUPPORTS_APPLE2
+unsigned int apple2_data_sector(const uint32_t *offs, uint32_t pos,
+                                unsigned int distance);
+bool_t apple2_next_field(const uint8_t *nib, unsigned int nr,
+                         unsigned int *index, unsigned int *sector,
+                         unsigned int *len, bool_t *is_address);
+void apple2_map_init(struct apple2_field_map *map,
+                     uint32_t *addr_off, uint32_t *data_off);
+void apple2_map_nibble(struct apple2_field_map *map, uint8_t acc,
+                       uint32_t cell);
+bool_t apple2_map_complete(const struct apple2_field_map *map);
+#endif
 
 /* Seek to given track and start reading track data at specified rotational
  * position (specified as number of SAMPLECLK ticks past the index mark).

@@ -266,8 +266,9 @@ static void print_fdd(void)
     int apple2, sel;
 
     if (emu_fdd_type == EMU_FDD_TYPE_apple2)
-        printf("fdd: apple2, %s %s, phases %s, kept %s\n",
+        printf("fdd: apple2, %s %s %s, phases %s, kept %s\n",
                (in & EMU_FDD_SEL) ? "DE" : "de",
+               (in & EMU_FDD_MOTOR) ? "MO" : "mo",
                (in & EMU_FDD_WRITE) ? "WRQ" : "wrq",
                ui_fdd_phase_text(in, ph),
                ui_fdd_phase_text(ui_fdd_phases(), kept));

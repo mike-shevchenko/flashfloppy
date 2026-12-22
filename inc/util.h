@@ -95,10 +95,14 @@ static inline int printk(const char *format, ...) { return 0; }
 #define log(f, a...) printk("%s: " f, LOG_PREFIX, ## a)
 
 #if LEVEL == LEVEL_logfile
-/* Logfile management */
+/* Logfile management; the current variant runs inside an existing FS call. */
 void logfile_flush(FIL *file);
+void logfile_flush_current(FIL *file);
+bool_t logfile_dirty(void);
 #else
 #define logfile_flush(f) ((void)0)
+#define logfile_flush_current(f) ((void)0)
+#define logfile_dirty() (FALSE)
 #endif
 
 #if LEVEL == LEVEL_debug

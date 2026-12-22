@@ -299,7 +299,8 @@ void ui_usb_set_fat16(bool fat16)
 
 bool ui_fdd_has(int act)
 {
-    if ((act == FDD_ACT_sel) || (act == FDD_ACT_write))
+    if ((act == FDD_ACT_sel) || (act == FDD_ACT_write)
+        || (act == FDD_ACT_motor))
         return true;
     return (emu_fdd_type == EMU_FDD_TYPE_apple2)
         ? (act >= FDD_ACT_phase_in) : (act < FDD_ACT_phase_in);

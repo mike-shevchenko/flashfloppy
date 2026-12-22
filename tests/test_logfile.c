@@ -14,13 +14,19 @@
 #include "harness.h"
 
 #undef logfile_flush
+#undef logfile_flush_current
+#undef logfile_dirty
 #define printk lf_printk
 #define vprintk lf_vprintk
 #define logfile_flush lf_flush
+#define logfile_flush_current lf_flush_current
+#define logfile_dirty lf_dirty
 #include "../src/logfile.c"
 #undef printk
 #undef vprintk
 #undef logfile_flush
+#undef logfile_flush_current
+#undef logfile_dirty
 
 static FIL log_file;
 

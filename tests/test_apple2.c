@@ -482,6 +482,56 @@ TEST(apple2_write_nic)
     CHECK_MEM(got, file, 35*16*NIC_REC);
 }
 
+/* Address and data fields remain valid when a copier leaves out all or part
+ * of their epilogues. Bytes not received, including an EB after a following
+ * sync byte, leave the existing epilogue untouched. */
+TEST(apple2_write_short_epilogues)
+{
+    static const char *const names[2] = { "MADEUP.DSK", "MADEUP.NIC" };
+    const uint8_t *expected;
+    uint8_t field[349];
+    uint32_t size;
+    unsigned int i, rec;
+
+    make_nib62();
+    for (i = 0; i < ARRAY_SIZE(names); i++) {
+        drive_reset();
+        set_apple2_mode(TRUE);
+        make_disk(disk, 35);
+        make_track(want, disk, 2, dos_order, 0);
+        rec = 5 * REC_LEN;
+
+        if (i == 0) {
+            memset(got, 0, 35*DSK_TRK);
+            memset(file, 0, 35*DSK_TRK);
+            memcpy(&file[2*DSK_TRK + dos_order[5]*256],
+                   &disk[2*DSK_TRK + dos_order[5]*256], 256);
+            expected = file;
+            size = 35*DSK_TRK;
+        } else {
+            make_nic(got, 35);
+            memset(&got[(2*16 + 5)*NIC_REC + 34], 0, 14);
+            memset(&got[(2*16 + 5)*NIC_REC + 53], 0, 349);
+            got[(2*16 + 5)*NIC_REC + 401] = 0xa5;
+            make_nic(file, 35);
+            memset(&file[(2*16 + 5)*NIC_REC + 45], 0, 3);
+            file[(2*16 + 5)*NIC_REC + 401] = 0xa5;
+            expected = file;
+            size = 35*16*NIC_REC;
+        }
+        drive_add(names[i], got, size);
+        REQUIRE(image_mount(names[i]) == FR_OK);
+        image_write(TRACK(2), (rec + 34) * 8, &want[rec + 34], 11 * 8);
+        memcpy(field, &want[rec + 53], sizeof(field));
+        field[348] = 0xaa;
+        image_write(TRACK(2), (rec + 53) * 8, field, sizeof(field) * 8);
+        image_sync();
+        CHECK_EQ(drive_get(names[i], got, sizeof(got)), size);
+        CHECK_MEM(got, expected, size);
+        CHECK(!log_has("Bad CRC"));
+    }
+}
+
 /* A .nib takes the nibbles of a write where it began, as the controller
  * reads them: eight bits from a 1 bit on, the 0 bits between them
  * dropped. */
@@ -551,6 +601,43 @@ TEST(apple2_write_flux)
     CHECK(!log_has("Bad CRC"));
     CHECK_EQ(drive_get("DOS.DSK", got, sizeof(got)), 35*DSK_TRK);
     CHECK_MEM(got, disk, 35*DSK_TRK);
+}
+
+/* The same sequence of data fields through the Apple2 host's timed flux stream. */
+TEST(apple2_write_nib_flux)
+{
+    unsigned int p, i, j;
+
+    make_nib62();
+    drive_reset();
+    set_apple2_mode(TRUE);
+    make_disk(disk, 35);
+    make_track(file, disk, 0, dos_order, 0);
+    drive_add("MADEUP.NIB", file, 35*TRK_LEN);
+    floppy_boot();
+    floppy_insert_image("MADEUP.NIB");
+
+    floppy_head(0, 0);
+    for (p = 0; p < 16; p++) {
+        host_write((p*REC_LEN + 22) * 8 * A2_CELL, &file[p*REC_LEN + 22],
+                   26 * 8, A2_CELL + 2, A2_CELL / 10);
+        host_write((p*REC_LEN + 48) * 8 * A2_CELL, &file[p*REC_LEN + 48],
+                   351 * 8, A2_CELL + 2, A2_CELL / 10);
+    }
+    floppy_cancel();
+    CHECK_EQ(drive_get("MADEUP.NIB", got, sizeof(got)), 35*TRK_LEN);
+    for (p = 0; p < 16; p++) {
+        for (i = 0; i < 48; i++)
+            if (!memcmp(&got[p*REC_LEN + i], "\xd5\xaa\x96", 3))
+                break;
+        REQUIRE(i < 48);
+        CHECK_MEM(&got[p*REC_LEN + i], &file[p*REC_LEN + 34], 14);
+        for (j = 40; j < 80; j++)
+            if (!memcmp(&got[p*REC_LEN + j], "\xd5\xaa\xad", 3))
+                break;
+        REQUIRE(j < 80);
+        CHECK_MEM(&got[p*REC_LEN + j], &file[p*REC_LEN + 53], 346);
+    }
 }
 
 #define PA 0
@@ -713,6 +800,30 @@ static uint32_t make_hfe(uint8_t *hfe, uint8_t encoding, bool_t gcr)
         trk[(i / 256) * 512 + 256 + (i % 256)] = 0;
     }
     return 1024 + ((len + 255) / 256) * 512;
+}
+
+static uint32_t make_hfe_pair(bool_t same)
+{
+    uint32_t len = make_hfe(file, 0xff, TRUE);
+    uint32_t track_len = len - 1024;
+    uint16_t second = len / 512;
+
+    file[9] = 2;
+    file[516] = second;
+    file[517] = second >> 8;
+    file[518] = file[514];
+    file[519] = file[515];
+    memcpy(file + len, file + 1024, track_len);
+    if (!same) {
+        uint32_t off, side_len = track_len / 2;
+
+        for (off = 0; off < side_len; off++)
+            got[off] = file[len + (off / 256) * 512 + (off % 256)];
+        for (off = 0; off < side_len; off++)
+            file[len + (off / 256) * 512 + (off % 256)] =
+                got[(off + 4) % side_len];
+    }
+    return len + track_len;
 }
 
 /* An HFE whose header names an encoding other than Apple II GCR is refused;
@@ -899,6 +1010,327 @@ TEST(apple2_hfe_mid_track)
         if (!CHECK_MEM(got, turned, TRK_LEN*2))
             ft_fail(__FILE__, __LINE__, "from bit %u", s);
     }
+}
+
+/* All sixteen data fields written in turn within one .nib track. */
+TEST(apple2_write_nib_fields)
+{
+    unsigned int p;
+
+    make_nib62();
+    drive_reset();
+    set_apple2_mode(TRUE);
+    make_disk(disk, 35);
+    make_track(file, disk, 0, dos_order, 0);
+    drive_add("MADEUP.NIB", file, 35*TRK_LEN);
+
+    REQUIRE(image_mount("MADEUP.NIB") == FR_OK);
+    for (p = 0; p < 16; p++)
+        image_write(TRACK(0), (p*REC_LEN + 48) * 8,
+                    &file[p*REC_LEN + 48], (REC_LEN - 48) * 8);
+    image_sync();
+    CHECK_EQ(drive_get("MADEUP.NIB", got, sizeof(got)), 35*TRK_LEN);
+    CHECK_MEM(got, file, 35*TRK_LEN);
+}
+
+/* A standard NIB keeps its own field positions when a whole track is written. */
+TEST(apple2_write_nib_mapped_fields)
+{
+    unsigned int i;
+
+    make_nib62();
+    drive_reset();
+    set_apple2_mode(TRUE);
+    make_disk(disk, 35);
+    make_track(want, disk, 0, dos_order, 0);
+    for (i = 0; i < 35*TRK_LEN; i++)
+        file[i] = want[(i + TRK_LEN - 2) % TRK_LEN];
+    drive_add("SHIFT.NIB", file, 35*TRK_LEN);
+
+    REQUIRE(image_mount("SHIFT.NIB") == FR_OK);
+    image_write(TRACK(0), 0, want, TRK_LEN*8);
+    image_sync();
+    CHECK_EQ(drive_get("SHIFT.NIB", got, sizeof(got)), 35*TRK_LEN);
+    CHECK_MEM(got, file, 35*TRK_LEN);
+}
+
+static uint8_t hfe_rbit8(uint8_t x)
+{
+    unsigned int i, y = 0;
+
+    for (i = 0; i < 8; i++)
+        y |= ((x >> i) & 1) << (7 - i);
+    return y;
+}
+
+/* The same sequence of partial writes in one track of an HFE. */
+TEST(apple2_write_hfe_fields)
+{
+    static uint8_t cells[TRK_LEN*2];
+    unsigned int p;
+    uint32_t len;
+
+    make_nib62();
+    drive_reset();
+    set_apple2_mode(TRUE);
+    make_disk(disk, 35);
+    make_track(want, disk, 0, dos_order, 0);
+    len = make_hfe(file, 0xff, TRUE);
+    drive_add("GCR.HFE", file, len);
+
+    REQUIRE(image_mount("GCR.HFE") == FR_OK);
+    CHECK_EQ(image_stream(TRACK(0), cells, sizeof(cells)), TRK_LEN*2);
+    for (p = 0; p < TRK_LEN*2; p++)
+        cells[p] = hfe_rbit8(cells[p]);
+    for (p = 0; p < 16; p++)
+        image_write(TRACK(0), (p*REC_LEN*2 + 96) * 8,
+                    &cells[p*REC_LEN*2 + 96], (REC_LEN - 48)*16);
+    image_sync();
+    CHECK_EQ(drive_get("GCR.HFE", got, sizeof(got)), len);
+    CHECK_MEM(got, file, len);
+}
+
+/* A standard HFE keeps its own field positions when a whole track is written. */
+TEST(apple2_write_hfe_mapped_fields)
+{
+    static uint8_t cells[TRK_LEN*2];
+    uint8_t tail[4];
+    unsigned int i, j;
+    uint32_t len, pos, prev;
+
+    make_nib62();
+    drive_reset();
+    set_apple2_mode(TRUE);
+    make_disk(disk, 35);
+    make_track(want, disk, 0, dos_order, 0);
+    len = make_hfe(file, 0xff, TRUE);
+    for (i = 0; i < TRK_LEN*2; i++) {
+        cells[i] = hfe_rbit8(file[1024 + (i/256)*512 + (i%256)]);
+        if (i >= TRK_LEN*2 - 4)
+            tail[i - (TRK_LEN*2 - 4)] = file[1024 + (i/256)*512 + (i%256)];
+    }
+    for (i = TRK_LEN*2; i-- > 4;) {
+        pos = 1024 + (i/256)*512 + (i%256);
+        prev = 1024 + ((i-4)/256)*512 + ((i-4)%256);
+        file[pos] = file[prev];
+    }
+    for (i = 0; i < 4; i++)
+        file[1024+i] = tail[i];
+    drive_add("SHIFT.HFE", file, len);
+
+    REQUIRE(image_mount("SHIFT.HFE") == FR_OK);
+    for (i = 0; i < 16; i++)
+        image_write(TRACK(0), (i*REC_LEN*2 + 96) * 8,
+                    &cells[i*REC_LEN*2 + 96], (REC_LEN - 48)*16);
+    image_sync();
+    CHECK_EQ(drive_get("SHIFT.HFE", got, sizeof(got)), len);
+    for (i = 0; i < TRK_LEN*2; i++)
+        cells[i] = got[1024 + (i/256)*512 + (i%256)];
+    for (i = 0; i < TRK_LEN; i++) {
+        got[i] = 0;
+        for (j = 0; j < 4; j++) {
+            got[i] |= ((cells[i*2] >> (j*2+1)) & 1) << (7-j);
+            got[i] |= ((cells[i*2+1] >> (j*2+1)) & 1) << (3-j);
+        }
+    }
+    for (i = 0; i < 16; i++) {
+        CHECK_MEM(&got[i*REC_LEN+36], &want[i*REC_LEN+34], 14);
+        CHECK_MEM(&got[i*REC_LEN+55], &want[i*REC_LEN+53], 349);
+    }
+}
+
+/* A partial trailing byte is not padded over the byte already in the HFE. */
+TEST(apple2_write_hfe_partial_tail)
+{
+    static uint8_t cells[TRK_LEN*2];
+    unsigned int i;
+    uint32_t len;
+
+    make_nib62();
+    drive_reset();
+    set_apple2_mode(TRUE);
+    make_disk(disk, 35);
+    make_track(want, disk, 0, dos_order, 0);
+    len = make_hfe(file, 0xff, TRUE);
+    drive_add("GCR.HFE", file, len);
+
+    REQUIRE(image_mount("GCR.HFE") == FR_OK);
+    CHECK_EQ(image_stream(TRACK(0), cells, sizeof(cells)), TRK_LEN*2);
+    for (i = 96; i < 99; i++)
+        cells[i] = hfe_rbit8(cells[i]) ^ 0xff;
+    image_write(TRACK(0), 96 * 8, &cells[96], 21);
+    image_sync();
+    for (i = 96; i < 98; i++)
+        file[1024 + (i / 256) * 512 + (i % 256)] = hfe_rbit8(cells[i]);
+    CHECK_EQ(drive_get("GCR.HFE", got, sizeof(got)), len);
+    CHECK_MEM(got, file, len);
+}
+
+static int hfe_setup_for_read(void *unused);
+
+TEST(apple2_hfe_map_reads)
+{
+    uint32_t reads;
+
+    make_nib62();
+    drive_reset();
+    set_apple2_mode(TRUE);
+    make_disk(disk, 35);
+    make_track(want, disk, 0, dos_order, 0);
+    make_hfe(file, 0xff, TRUE);
+    drive_add("GCR.HFE", file, 27648);
+    floppy_boot();
+    floppy_insert_image("GCR.HFE");
+    CHECK(!im->hfe.shared_map_valid);
+    CHECK(!im->hfe.field_map_valid);
+    reads = drive_read_count;
+    CHECK(F_call_cancellable(hfe_setup_for_read, NULL) == 0);
+    printk("HFE setup reads: %u\n", drive_read_count - reads);
+    CHECK(drive_read_count - reads <= 24);
+    CHECK(im->hfe.field_map_valid);
+    floppy_cancel();
+}
+
+TEST(apple2_hfe_shared_map)
+{
+    unsigned int same;
+
+    for (same = 0; same < 2; same++) {
+        uint32_t len;
+
+        make_nib62();
+        drive_reset();
+        set_apple2_mode(TRUE);
+        make_disk(disk, 35);
+        make_track(want, disk, 0, dos_order, 0);
+        len = make_hfe_pair(same);
+        drive_add("PAIR.HFE", file, len);
+        floppy_boot();
+        ram_kb = 32;
+        floppy_insert_image("PAIR.HFE");
+        CHECK(im->hfe.shared_map_valid == same);
+        CHECK(im->hfe.field_map_valid == same);
+        if (same) {
+            CHECK_EQ(image_stream(TRACK(1), got, TRK_LEN*2), TRK_LEN*2);
+            CHECK(im->hfe.shared_map_valid);
+            CHECK(im->hfe.field_map_valid);
+        }
+        floppy_cancel();
+    }
+}
+
+static int hfe_setup_for_read(void *unused)
+{
+    uint32_t start = 0;
+
+    image_setup_track(im, TRACK(0), &start);
+    return 0;
+}
+
+/* The Apple2 host's timed flux stream, decoded into the HFE's raw cells. */
+static void hfe_flux(unsigned int ticks, unsigned int jitter,
+    bool_t real_sync, unsigned int cell_offset)
+{
+    static uint8_t cells[TRK_LEN*2];
+    static uint8_t address[(150 + 14*8 + 7) / 8];
+    static uint8_t data[(60 + 349*8 + 7) / 8];
+    unsigned int p, i, j;
+    uint32_t len;
+
+    printk("HFE flux ticks=%u jitter=%u sync=%u offset=%u\n",
+           ticks, jitter, real_sync, cell_offset);
+    make_nib62();
+    drive_reset();
+    set_apple2_mode(TRUE);
+    make_disk(disk, 35);
+    make_track(want, disk, 0, dos_order, 0);
+    len = make_hfe(file, 0xff, TRUE);
+    drive_add("GCR.HFE", file, len);
+    memset(disk, 0x5a, DSK_TRK);
+    make_track(want, disk, 0, dos_order, 0);
+    floppy_boot();
+    ram_kb = 32;
+    floppy_insert_image("GCR.HFE");
+    CHECK(im->hfe.shared_map_valid);
+    CHECK(im->hfe.field_map_valid);
+    CHECK_EQ(image_stream(TRACK(0), cells, sizeof(cells)), TRK_LEN*2);
+
+    floppy_head(0, 0);
+    for (p = 0; p < 16; p++) {
+        const uint8_t *addr_bits = &want[p*REC_LEN + 22];
+        unsigned int addr_nr_bits = 26 * 8;
+        const uint8_t *bits = &want[p*REC_LEN + 48];
+        unsigned int nr_bits = (REC_LEN - 48) * 8;
+        if (real_sync) {
+            memset(address, 0, sizeof(address));
+            for (i = 0; i < 150 + 14*8; i++) {
+                unsigned int bit = (i < 150)
+                    ? ((i % 10) < 8)
+                    : bit_get(&want[p*REC_LEN + 34], i - 150);
+                address[i/8] |= bit << (7 - (i&7));
+            }
+            addr_bits = address;
+            addr_nr_bits = 150 + 14*8;
+            memset(data, 0, sizeof(data));
+            for (i = 0; i < 60 + 349*8; i++) {
+                unsigned int bit = (i < 60)
+                    ? ((i % 10) < 8)
+                    : bit_get(&want[p*REC_LEN + 53], i - 60);
+                data[i/8] |= bit << (7 - (i&7));
+            }
+            bits = data;
+            nr_bits = 60 + 349*8;
+        }
+        host_write((p*REC_LEN + 22) * 8 * A2_CELL
+                   + cell_offset * (A2_CELL/2), addr_bits, addr_nr_bits,
+                   ticks, jitter);
+        host_write((p*REC_LEN + 48) * 8 * A2_CELL
+                   + cell_offset * (A2_CELL/2), bits, nr_bits, ticks, jitter);
+    }
+    floppy_cancel();
+    CHECK_EQ(drive_get("GCR.HFE", got, sizeof(got)), len);
+    for (i = 0; i < TRK_LEN*2; i++)
+        cells[i] = got[1024 + (i / 256) * 512 + (i % 256)];
+    for (i = 0; i < TRK_LEN; i++) {
+        got[i] = 0;
+        for (j = 0; j < 4; j++) {
+            got[i] |= ((cells[i*2] >> (j*2 + 1)) & 1) << (7 - j);
+            got[i] |= ((cells[i*2 + 1] >> (j*2 + 1)) & 1) << (3 - j);
+        }
+    }
+    for (p = 0; p < 16; p++) {
+        for (i = 0; i < 48; i++)
+            if (!memcmp(&got[p*REC_LEN + i], "\xd5\xaa\x96", 3))
+                break;
+        REQUIRE(i < 48);
+        CHECK_MEM(&got[p*REC_LEN + i], &want[p*REC_LEN + 34], 14);
+        for (j = 40; j < 80; j++)
+            if (!memcmp(&got[p*REC_LEN + j], "\xd5\xaa\xad", 3))
+                break;
+        REQUIRE(j < 80);
+        CHECK_MEM(&got[p*REC_LEN + j], &want[p*REC_LEN + 53], 346);
+    }
+}
+
+TEST(apple2_write_hfe_flux)
+{
+    hfe_flux(A2_CELL + 2, A2_CELL / 10, FALSE, 0);
+}
+
+TEST(apple2_write_hfe_sync_flux)
+{
+    static const unsigned int ticks[] = {
+        A2_CELL - 4, A2_CELL - 2, A2_CELL, A2_CELL + 2, A2_CELL + 4
+    };
+    static const unsigned int offsets[] = { 512, 1024, 2048, 3072, 3584 };
+    unsigned int i, j;
+
+    for (j = 0; j < ARRAY_SIZE(ticks); j++) {
+        for (i = 0; i < 32; i++)
+            hfe_flux(ticks[j], A2_CELL / 10, TRUE, i);
+    }
+    for (i = 0; i < ARRAY_SIZE(offsets); i++)
+        hfe_flux(A2_CELL + 2, A2_CELL / 10, TRUE, offsets[i]);
 }
 
 /*

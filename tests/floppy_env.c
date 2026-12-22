@@ -237,6 +237,7 @@ void board_reset(void)
     for (i = 0; i < ARRAY_SIZE(emu_gpio); i++)
         emu_gpio[i].idr = 0xffff;
     board_id = BRDREV_Gotek_standard;
+    ram_kb = 64;
     nr_speaker_pulses = 0;
     wdata_reloads_late = FALSE;
 }
@@ -325,7 +326,7 @@ uint32_t arena_avail(void)
 #define WGATE_PIN 1 /* PB1, the board's MCU being in QFN32 */
 #define WGATE_IRQ 7 /* EXTI1 */
 #define WDATA_RING 1024 /* samples in the floppy code's WDATA ring */
-#define REV time_ms(200) /* a revolution at 300 rpm */
+#define REV (im->stk_per_rev ?: time_ms(200))
 /* Ticks of the timer capturing WDATA to ticks of the clock. */
 #define TIMER_TO_CLOCK(t) ((t) / (SAMPLECLK_MHZ / TIME_MHZ))
 
