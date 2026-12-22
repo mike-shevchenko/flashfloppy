@@ -39,12 +39,15 @@ latin = [
 russian = [ord(bytes([c]).decode("koi8_r")) for c in range(0xc0, 0x100)]
 square = 0x25a1
 
-# Each glyph's used rows go after a header byte, the first row << 4 | the
-# number of rows - 1, each row the glyph's width in bits, column 0 first,
-# packed end to end. Identical glyphs share data. Literals and matches of
-# up to 66 bytes within the previous 512 compress the stream; two 12-bit
-# offsets take three bytes. struct oled_font ties the arrays and dimensions;
-# the generated file is compiled with the firmware's decls.h included.
+# The left column is checked and omitted in reduced 6x16 and 7x8 fonts;
+# packed_w in struct oled_font records the stored width. Reduced 6x16 allows
+# only Cyrillic De's 0x3800 left column, synthesized by the decoder. In 7x8,
+# six right columns are stored directly and the underscore is synthesized. Other fonts store each
+# glyph's used rows after a header byte, the first row << 4 | the number of
+# rows - 1, each row the stored width in bits, column 0 first, packed end to
+# end. Identical glyphs share data. An optimal parse uses literals and matches
+# of up to 66 bytes within the previous 512; two 12-bit offsets take three
+# bytes. The generated file is compiled with the firmware's decls.h included.
 
 def codes_of(extent):
     """The code points of a font of extent @extent, in glyph order."""
@@ -88,42 +91,58 @@ def unpack(data, width):
         bits >>= width
     return rows
 
+def lz_plan(data, start, end):
+    """Optimal (length, distance) tokens; zero distance marks a literal run."""
+    count = end - start
+    costs = [0] * (count + 1)
+    choices = [None] * count
+    for pos in range(end - 1, start - 1, -1):
+        offset = pos - start
+        best_cost = 2 * count + 1
+        best_choice = None
+        for length in range(1, min(128, end - pos) + 1):
+            cost = 1 + length + costs[offset + length]
+            if cost < best_cost:
+                best_cost, best_choice = cost, (length, 0)
+        distances = [0] * 67
+        for distance in range(1, min(pos, 512) + 1):
+            length = 0
+            while (length < 66 and pos + length < end
+                   and data[pos + length] == data[pos + length - distance]):
+                length += 1
+            for match_length in range(3, length + 1):
+                distances[match_length] = distance
+        for length, distance in enumerate(distances):
+            if distance:
+                cost = 2 + costs[offset + length]
+                if cost < best_cost:
+                    best_cost, best_choice = cost, (length, distance)
+        costs[offset] = best_cost
+        choices[offset] = best_choice
+    tokens = []
+    pos = start
+    while pos < end:
+        length, distance = choices[pos - start]
+        tokens.append((length, distance))
+        pos += length
+    return tokens
+
+
 def lz_compress(data, bounds):
     """Compress @data at glyph @bounds, retaining offsets to each glyph."""
     out = bytearray()
     offsets = {}
-    literals = bytearray()
-
-    def flush():
-        nonlocal literals
-        while literals:
-            part, literals = literals[:128], literals[128:]
-            out.append(len(part) - 1)
-            out.extend(part)
-
     for start, end in zip(bounds, bounds[1:] + [len(data)]):
-        flush()
         offsets[start] = len(out)
-        i = start
-        while i < end:
-            best_len, best_distance = 0, 0
-            for distance in range(1, min(i, 512) + 1):
-                length = 0
-                while (length < 66 and i + length < end
-                       and data[i + length] == data[i + length - distance]):
-                    length += 1
-                if length > best_len:
-                    best_len, best_distance = length, distance
-            if best_len >= 3:
-                flush()
-                out.extend((0x80 | ((best_len - 3) << 1)
-                            | ((best_distance - 1) >> 8),
-                            (best_distance - 1) & 0xff))
-                i += best_len
+        pos = start
+        for length, distance in lz_plan(data, start, end):
+            if distance:
+                out.extend((0x80 | ((length - 3) << 1)
+                            | ((distance - 1) >> 8), (distance - 1) & 0xff))
             else:
-                literals.append(data[i])
-                i += 1
-    flush()
+                out.append(length - 1)
+                out.extend(data[pos:pos + length])
+            pos += length
     return bytes(out), offsets
 
 
@@ -171,13 +190,29 @@ def read_font(path):
     columns as 16-bit values, bit 0 the top pixel."""
     with open(path) as f:
         text = f.read()
-    metrics = re.search(r"= \{ (\d+), (\d+),", text)
-    width, height = int(metrics.group(1)), int(metrics.group(2))
+    metrics = re.search(r"= \{ (\d+), (\d+), (\d+),", text)
+    width, height, packed_width = (int(metrics.group(i)) for i in (1, 2, 3))
     arrays = {m.group(1): [int(x, 16) for x in re.findall(
         r"0x([0-9a-f]+)", m.group(2))] for m in re.finditer(
         r"(\w+)\[\] aligned\(4\) = \{(.*?)\};", text, re.S)}
     data = bytes(arrays[[k for k in arrays if k.endswith("_data")][0]])
-    packed_offs = arrays[[k for k in arrays if k.endswith("_off")][0]]
+    off_arrays = [k for k in arrays if k.endswith("_off")]
+    if not off_arrays:
+        if ((width != 7) or (height != 8) or (packed_width != 6)
+                or (len(data) % packed_width)):
+            raise ValueError(path + ": malformed raw 7x8 font")
+        codes_by_count = {len(codes_of("cyr")): "cyr",
+                          len(codes_of("ascii")): "ascii"}
+        extent = codes_by_count.get(len(data) // packed_width)
+        if extent is None:
+            raise ValueError(path + ": unknown raw 7x8 font extent")
+        glyphs = {}
+        for index, code in enumerate(codes_of(extent)):
+            glyphs[code] = ([0x80] * 7 if code == ord("_") else
+                            [0] + list(data[index * packed_width:
+                                            (index + 1) * packed_width]))
+        return glyphs
+    packed_offs = arrays[off_arrays[0]]
     extent = {(len(ascii_codes + russian) + 1) * 3 // 2: "cyr",
               (len(ascii_codes) + 1) * 3 // 2: "ascii"}.get(len(packed_offs), "")
     codes = codes_of(extent)
@@ -188,8 +223,13 @@ def read_font(path):
     assert len(codes) == len(offs)
     glyphs = {}
     for code, off in zip(codes, offs):
-        raw = lz_decompress_glyph(data, off, width)
-        cols = cols_of(unpack(raw, width), width)
+        raw = lz_decompress_glyph(data, off, packed_width)
+        cols = cols_of(unpack(raw, packed_width), packed_width)
+        if packed_width != width:
+            cols = ([0] + cols[:packed_width]
+                    + [0] + cols[packed_width:])
+            if code == 0x0414:
+                cols[width] = 0x38
         glyphs[code] = [cols[x] | cols[width + x] << 8 for x in range(width)]
     return glyphs
 
@@ -431,11 +471,41 @@ def read_png_font(path, codes):
 
 def write_c(generator, name, codes, glyphs, width, height):
     """Write the packed C font, keeping the BDF converter's exact layout."""
+    if (width, height) == (7, 8):
+        char = list(glyphs[ord("_")])
+        rows = [(c >> (8 - width)) & ((1 << width) - 1) for c in char]
+        if cols_of(rows, width)[:width] != [0x80] * width:
+            raise ValueError("7x8 underscore must consist of seven 0x80 columns")
+        data = bytearray()
+        for code in codes:
+            char = list(glyphs.get(code, glyphs[square]))
+            rows = [(c >> (8 - width)) & ((1 << width) - 1) for c in char]
+            data.extend(cols_of(rows, width)[1:width])
+        with open(name + ".c", "w") as out_f:
+            out_f.write("/* Autogenerated by " + generator + " */\n")
+            out_f.write("static const uint8_t %s_data[] aligned(4) = {\n" % name)
+            for i in range(0, len(data), 16):
+                out_f.write("    " + "".join("0x%02x, " % b for b in data[i:i+16])
+                            + "\n")
+            out_f.write("};\n\n")
+            out_f.write("const struct oled_font %s = { %u, %u, 6, 0, %s_data };\n"
+                        % (name, width, height, name))
+        return
+    narrow_6x16 = ((width, height) == (6, 16) and codes != codes_of(""))
+    stored_width = 5 if narrow_6x16 else width
     data, raw_offs, starts, segments = bytearray(), [], {}, []
     for n, code in enumerate(codes):
         char = list(glyphs.get(code, glyphs[square]))
         rows = [(c >> (8 - width)) & ((1 << width) - 1) for c in char]
-        packed = pack(rows, width)
+        if narrow_6x16:
+            cols = cols_of(rows, width)
+            left = cols[0] | cols[width] << 8
+            expected_left = 0x3800 if code == 0x0414 else 0
+            if left != expected_left:
+                raise ValueError("%s: U+%04X has unexpected 6x16 left column"
+                                 % (name, code))
+        rows = [row & ((1 << stored_width) - 1) for row in rows]
+        packed = pack(rows, stored_width)
         if packed in starts:
             raw_offs.append(starts[packed])
             continue
@@ -467,8 +537,8 @@ def write_c(generator, name, codes, glyphs, width, height):
             out_f.write("    " + "".join("0x%02x, " % o for o in packed_offs[i:i+12])
                         + "\n")
         out_f.write("};\n\n")
-        out_f.write("const struct oled_font %s = { %u, %u, %s_off, %s_data };\n"
-                    % (name, width, height, name, name))
+        out_f.write("const struct oled_font %s = { %u, %u, %u, %s_off, %s_data };\n"
+                    % (name, width, height, stored_width, name, name))
 
 
 def main(argv):

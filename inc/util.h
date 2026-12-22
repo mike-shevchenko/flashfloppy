@@ -142,12 +142,13 @@ int led_7seg_nr_digits(void);
 
 /* Display: I2C 16x2 LCD */
 bool_t lcd_init(void);
-/* An OLED font as scripts/mk_font.py writes it: each glyph's used rows,
- * packed end to end after its first-row/row-count byte, then compressed
- * with literals and back-references of up to 512 bytes. Two 12-bit
- * compressed offsets take three bytes in @off[]. */
+/* An OLED font as scripts/mk_font.py writes it: @packed_w is the stored width,
+ * possibly less than the visible @w when the left column is empty. 7x8 stores
+ * raw columns with null @off and a synthesized underscore; other fonts compress
+ * packed rows with literals and back-references of up to 512 bytes. Two 12-bit
+ * offsets take three bytes in @off[]. */
 struct oled_font {
-    uint8_t w, h;
+    uint8_t w, h, packed_w;
     const uint8_t *off;
     const uint8_t *data;
 };
