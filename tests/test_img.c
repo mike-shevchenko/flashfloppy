@@ -653,6 +653,20 @@ TEST(trd_write_sectors)
     check_track(&trd_ds80, 0, 0);
 }
 
+TEST(hfe_small_staging)
+{
+    static uint8_t trk[HFE_TRK], hfe[32*1024];
+    uint32_t len;
+
+    drive_reset();
+    memset(trk, 0x49, sizeof(trk));
+    len = make_hfe(hfe, trk);
+    drive_add("MFM.HFE", hfe, len);
+    CHECK_EQ(image_mount_with_staging("MFM.HFE", 8*512 - 1),
+             FR_NOT_ENOUGH_CORE);
+    CHECK_EQ(image_mount_with_staging("MFM.HFE", 8*512), FR_OK);
+}
+
 /*
  * Local variables:
  * mode: C

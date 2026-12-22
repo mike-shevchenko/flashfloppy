@@ -39,7 +39,6 @@ const struct image_handler *qd_open(struct image *im)
     im->ticks_per_cell = im->write_bc_ticks;
     im->sync = SYNC_none;
 
-    ASSERT(8*512 <= im->bufs.read_data.len);
     volume_cache_init(im->bufs.read_data.p + 8*512,
                       im->bufs.read_data.p + im->bufs.read_data.len);
     if (im->bufs.read_data.len < (64*1024))

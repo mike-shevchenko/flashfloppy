@@ -54,6 +54,8 @@ extern uint32_t drive_read_count;
 /* Mounts a file of the drive as the floppy code does: FR_OK, or the error
  * that image_open() gave, FR_BAD_IMAGE when no handler took it. */
 FRESULT image_mount(const char *name);
+/* The same, with a staging buffer of the given size. */
+FRESULT image_mount_with_staging(const char *name, uint32_t staging_len);
 /* The same, with the fast-seek table of clusters that the floppy code
  * makes for an image. */
 FRESULT image_mount_fast_seek(const char *name);
@@ -122,9 +124,13 @@ extern bool_t wdata_reloads_late;
  * Shugart host or an Apple2 host whose stepper phases are at rest, and the
  * drive selected. */
 void floppy_boot(void);
+/* Limits the arena and fills bytes beyond it with a checked canary. */
+void arena_test_set_size(uint32_t sz);
+bool_t arena_test_intact(void);
 /* Inserts a file of the drive into the floppy code: the disk passes its
  * index now, and every 200 ms after. */
 void floppy_insert_image(const char *name);
+FRESULT floppy_insert_image_result(const char *name);
 /* The head at cylinder @cyl as the floppy code counts them, in half tracks
  * for an Apple2 host, and side @head selected. */
 void floppy_head(unsigned int cyl, unsigned int head);

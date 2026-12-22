@@ -114,7 +114,7 @@ const struct image_handler *hfe_open(struct image *im)
     im->ticks_per_cell = im->write_bc_ticks * 16;
     im->sync = SYNC_none;
 
-    ASSERT(8*512 <= im->bufs.read_data.len);
+    image_buf_require(im, 8*512);
     volume_cache_init(im->bufs.read_data.p + 8*512,
                       im->bufs.read_data.p + im->bufs.read_data.len);
     if (im->bufs.read_data.len < (64*1024))
@@ -151,7 +151,7 @@ const struct image_handler *hfe_open(struct image *im)
     }
 
 #if TARGET_SUPPORTS_APPLE2
-    if (apple2_mode && !im->hfe.is_v3 && (im->bufs.write_bc.len <= 8*1024))
+    if (apple2_mode && !im->hfe.is_v3 && (im->bufs.write_bc.len <= 16*1024))
         hfe_share_map(im);
 #endif
     return &hfe_image_handler;

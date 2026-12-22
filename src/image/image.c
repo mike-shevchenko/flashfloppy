@@ -187,6 +187,12 @@ bool_t image_valid(FILINFO *fp)
     return FALSE;
 }
 
+void image_buf_require(struct image *im, uint32_t sz)
+{
+    if (im->bufs.read_data.len < sz)
+        F_die(FR_NOT_ENOUGH_CORE);
+}
+
 static bool_t try_handler(struct image *im, struct slot *slot,
                           DWORD *cltbl,
                           image_open_fn *open)

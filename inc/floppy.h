@@ -242,6 +242,12 @@ struct apple2_field_map {
     bool_t have_address;
 };
 
+#if MCU == MCU_stm32f105
+#define IMAGE_WRITE_QUEUE_SZ 32
+#else
+#define IMAGE_WRITE_QUEUE_SZ 64
+#endif
+
 struct image {
     /* Handler for currently-selected type of disk image. */
     const struct image_handler *disk_handler;
@@ -264,7 +270,7 @@ struct image {
         uint32_t bc_end; /* Final bitcell buffer index */
         uint16_t dma_end; /* Final DMA buffer index */
         uint16_t track; /* Track written to */
-    } write[64];
+    } write[IMAGE_WRITE_QUEUE_SZ];
     uint16_t wr_cons, wr_bc, wr_prod;
 
     /* Info about current track. */
@@ -336,6 +342,9 @@ void image_log_hidden(void);
 #else
 #define image_log_hidden() ((void)0)
 #endif
+
+/* Fail cleanly unless the shared staging buffer holds at least @sz bytes. */
+void image_buf_require(struct image *im, uint32_t sz);
 
 /* Open specified image file on mass storage device. */
 void image_open(struct image *im, struct slot *slot, DWORD *cltbl);
