@@ -350,7 +350,7 @@ static const struct image_handler *tag_open(struct image *im, char *tag)
         .argmax = sizeof(heap->buf)-1
     };
 
-    ASSERT(sizeof(*heap) <= im->bufs.write_bc.len);
+    BUILD_BUG_ON(sizeof(*heap) > 8*1024);
 
     if (!get_img_cfg(&heap->slot))
         return NULL;
