@@ -2077,7 +2077,7 @@ static void dump_flash_cfg(void)
     F_close(&fs->file);
 }
 
-static void cfg_init(void)
+static void noinline cfg_init(void)
 {
     struct ff_cfg old_ff_cfg = ff_cfg;
     struct hxcsdfe_cfg *hxc_cfg;
