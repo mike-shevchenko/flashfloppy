@@ -1,11 +1,11 @@
 /*
  * lcd.c
- * 
+ *
  * 1. HD44780 LCD controller via a PCF8574 I2C backpack.
  * 2. SSD1306 OLED controller driving 128x32 bitmap display.
- * 
+ *
  * Written & released by Keir Fraser <keir.xen@gmail.com>
- * 
+ *
  * This is free and unencumbered software released into the public domain.
  * See the file COPYING for more details, or visit <http://unlicense.org>.
  */
@@ -67,7 +67,7 @@ static void IRQ_i2c_event(void)
     if (sr & I2C_SR_STOPF) {
         i2c->icr = I2C_SR_STOPF;
         if (sr & I2C_SR_NACKF) {
-            /* I2C automatically STOPs on NACK. But it's an error as far 
+            /* I2C automatically STOPs on NACK. But it's an error as far
              * as we're concerned, so punt it down that path. */
             i2c->icr = I2C_SR_NACKF;
             IRQx_set_pending(I2C_ERROR_IRQ);
@@ -355,15 +355,15 @@ bool_t lcd_init(void)
 
     rcc->apb1enr |= RCC_APB1ENR_I2C2EN;
 
-    /* Check we have a clear I2C bus. Both clock and data must be high. If SDA 
-     * is stuck low then slave may be stuck in an ACK cycle. We can try to 
+    /* Check we have a clear I2C bus. Both clock and data must be high. If SDA
+     * is stuck low then slave may be stuck in an ACK cycle. We can try to
      * unwedge the slave in that case and drive it into the STOP condition. */
     gpio_configure_pin(gpiob, SCL, GPO_opendrain(_2MHz, HIGH));
     gpio_configure_pin(gpiob, SDA, GPO_opendrain(_2MHz, HIGH));
     delay_us(10);
     if (gpio_read_pin(gpiob, SCL) && !gpio_read_pin(gpiob, SDA)) {
         printk("I2C: SDA held by slave? Fixing... ");
-        /* We will hold SDA low (as slave is) and also drive SCL low to end 
+        /* We will hold SDA low (as slave is) and also drive SCL low to end
          * the current ACK cycle. */
         gpio_write_pin(gpiob, SDA, FALSE);
         gpio_write_pin(gpiob, SCL, FALSE);
@@ -380,7 +380,7 @@ bool_t lcd_init(void)
                ? "Still held" : "Done");
     }
 
-    /* Check the bus is not floating (or still stuck!). We shouldn't be able to 
+    /* Check the bus is not floating (or still stuck!). We shouldn't be able to
      * pull the lines low with our internal weak pull-downs (min. 30kohm). */
     if (!reinit) {
         bool_t scl, sda;
@@ -406,11 +406,11 @@ bool_t lcd_init(void)
 
     if (!reinit) {
 
-        /* First probe after I2C re-initialisation seems to fail, and so we 
+        /* First probe after I2C re-initialisation seems to fail, and so we
          * fail to detect FF OSD. So issue a dummy probe first. */
         (void)i2c_probe(0);
 
-        /* Probe the bus for I2C devices: We support a single LCD/OLED plus 
+        /* Probe the bus for I2C devices: We support a single LCD/OLED plus
          * an FF OSD device. */
         has_osd = i2c_probe(OSD_I2C_ADDR);
         a = i2c_probe_range(0x20, 0x27) ?: i2c_probe_range(0x38, 0x3f);
@@ -521,7 +521,7 @@ bool_t lcd_init(void)
     emit8(&p, CMD_DISPLAYCTL | 4, 0); /* display on */
     lcd_cgram_block(&p);
     dma_start(p - buffer);
-    
+
     if (!reinit)
         lcd_backlight(TRUE);
 
@@ -573,7 +573,7 @@ static unsigned int oled_start_i2c(uint8_t *buf)
 
     p += oled_queue_cmds(p, dynamic_cmds, dc - dynamic_cmds);
 
-    /* ZHONGJY_TECH 2.23" 128x32 display based on SSD1305 controller. 
+    /* ZHONGJY_TECH 2.23" 128x32 display based on SSD1305 controller.
      * It has alternate COM pin mapping and is offset horizontally. */
     if (ff_cfg.display_type & DISPLAY_ztech)
         p += oled_queue_cmds(p, ztech_addr_cmds, sizeof(ztech_addr_cmds));

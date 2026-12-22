@@ -163,7 +163,7 @@ static uint16_t error_display_order(void)
 #undef ERR_ORDER
 #endif
 
-/* Occasionally the I2C/DMA engine seems to get stuck. Detect this with 
+/* Occasionally the I2C/DMA engine seems to get stuck. Detect this with
  * a timeout timer and unwedge it by calling the I2C error handler. */
 #define DMA_TIMEOUT time_ms(200)
 static struct timer timeout_timer;
