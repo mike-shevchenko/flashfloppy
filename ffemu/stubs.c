@@ -1093,8 +1093,10 @@ static char *heap_p;
 void *arena_alloc(uint32_t sz)
 {
     void *p = heap_p;
-    heap_p += (sz + 7) & ~7;
-    ASSERT(heap_p <= heap_top);
+
+    heap_p += (sz + 7) & ~7u;
+    if (heap_p > heap_top)
+        F_die(FR_NOT_ENOUGH_CORE);
     return p;
 }
 

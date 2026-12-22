@@ -109,8 +109,13 @@
 */
 
 
+#ifdef DIAGNOSTIC_BUILD
+#define FF_USE_LFN		0
+#define FF_MAX_LFN		12
+#else
 #define FF_USE_LFN		1
 #define FF_MAX_LFN		255
+#endif
 /* The FF_USE_LFN switches the support for LFN (long file name).
 /
 /   0: Disable LFN. FF_MAX_LFN has no effect.

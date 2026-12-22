@@ -59,6 +59,7 @@ const struct image_handler *adf_open(struct image *im)
                               - im->adf.nr_secs * 544 * 16
                               - POST_IDX_GAP_BC);
 
+    image_buf_require(im, MAX_WR_BATCH * 512);
     volume_cache_init(im->bufs.write_data.p + MAX_WR_BATCH * 512,
                       im->bufs.write_data.p + im->bufs.write_data.len);
 

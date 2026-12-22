@@ -510,10 +510,10 @@ static int mount_fn(void *arg)
     return 0;
 }
 
-static FRESULT mount(const char *name, bool_t fast_seek)
+static FRESULT mount(const char *name, bool_t fast_seek, uint32_t staging_len)
 {
     const char *dot = strrchr(name, '.');
-    unsigned int ring_len = (ram_kb >= 64) ? sizeof(ring) : 8*1024;
+    unsigned int ring_len = (ram_kb >= 64) ? sizeof(ring) : 16*1024;
     unsigned int i;
     FIL f;
     FRESULT fr;
@@ -541,7 +541,7 @@ static FRESULT mount(const char *name, bool_t fast_seek)
     im->bufs.read_bc.p = ring + ring_len/2;
     im->bufs.read_bc.len = ring_len/2;
     im->bufs.write_data.p = staging;
-    im->bufs.write_data.len = sizeof(staging);
+    im->bufs.write_data.len = staging_len;
     im->bufs.read_data = im->bufs.write_data;
 
     if (!fast_seek)
@@ -557,12 +557,17 @@ static FRESULT mount(const char *name, bool_t fast_seek)
 
 FRESULT image_mount(const char *name)
 {
-    return mount(name, FALSE);
+    return mount(name, FALSE, sizeof(staging));
 }
 
 FRESULT image_mount_fast_seek(const char *name)
 {
-    return mount(name, TRUE);
+    return mount(name, TRUE, sizeof(staging));
+}
+
+FRESULT image_mount_with_staging(const char *name, uint32_t staging_len)
+{
+    return mount(name, FALSE, staging_len);
 }
 
 struct slot *image_slot(void)

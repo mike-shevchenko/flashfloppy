@@ -92,7 +92,7 @@ const struct image_handler *nib_open(struct image *im)
     im->tracklen_ticks = im->tracklen_bc * im->ticks_per_cell;
     im->stk_per_rev = stk_sampleclk(im->tracklen_ticks / 16);
 
-    ASSERT(STAGE_LEN <= im->bufs.read_data.len);
+    image_buf_require(im, STAGE_LEN);
     volume_cache_init(im->bufs.read_data.p + STAGE_LEN,
                       im->bufs.read_data.p + im->bufs.read_data.len);
     if (im->bufs.read_data.len < (64*1024))

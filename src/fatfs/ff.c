@@ -2718,7 +2718,7 @@ static void get_fileinfo (
 	if (dp->sect == 0) return;	/* Exit if read pointer has reached end of directory */
 
 	/* FlashFloppy: We need to know the dirent for size/attr. */
-	fno->dir_sect = fs->winsect;
+	fno->dir_sect = dp->obj.fs->winsect;
 	fno->dir_ptr = dp->dir;
 
 #if FF_USE_LFN		/* LFN configuration */
