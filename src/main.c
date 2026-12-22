@@ -1188,8 +1188,10 @@ static void fix_hxc_short_slot(struct short_slot *short_slot)
 static void slot_from_short_slot(
     struct slot *slot, const struct short_slot *short_slot)
 {
-    memcpy(slot->name, short_slot->name, sizeof(short_slot->name));
-    slot->name[sizeof(short_slot->name)] = '\0';
+    unsigned int len = strnlen(short_slot->name, sizeof(slot->name) - 1);
+
+    memcpy(slot->name, short_slot->name, len);
+    slot->name[len] = '\0';
     memcpy(slot->type, short_slot->type, sizeof(short_slot->type));
     slot->type[sizeof(short_slot->type)] = '\0';
     slot->attributes = short_slot->attributes;
@@ -2077,7 +2079,7 @@ static void dump_flash_cfg(void)
     F_close(&fs->file);
 }
 
-static void cfg_init(void)
+static void noinline cfg_init(void)
 {
     struct ff_cfg old_ff_cfg = ff_cfg;
     struct hxcsdfe_cfg *hxc_cfg;
@@ -3303,10 +3305,12 @@ static void image_paste(const char *subfolder)
     fatfs_from_slot(&fs->file, slot, FA_READ);
     nfil = arena_alloc(sizeof(*nfil));
     F_open(nfil, fs->buf, FA_CREATE_NEW|FA_WRITE);
-    todo = f_size(&fs->file); 
+    todo = f_size(&fs->file);
     while (todo != 0) {
         int nr = min_t(int, todo, arena_avail());
         void *p = arena_alloc(0);
+        if (nr == 0)
+            F_die(FR_NOT_ENOUGH_CORE);
         F_read(&fs->file, p, nr, NULL);
         F_write(nfil, p, nr, NULL);
         todo -= nr;
@@ -4200,6 +4204,23 @@ static void handle_errors(FRESULT fres)
         system_reset();
 }
 
+static int mount_and_run_floppy(void *unused)
+{
+    arena_init();
+    usbh_msc_buffer_set(arena_alloc(512));
+    while ((f_mount(&fatfs, "", 1) != FR_OK) && !cfg.usb_power_fault) {
+        maybe_show_version();
+        check_buttons();
+        usbh_msc_process();
+    }
+    if (f_unlink("FF_UPD.FLG") == FR_OK) {
+        printk("Firmware update requested by FF_UPD.FLG\n");
+        update_firmware();
+    }
+    usbh_msc_buffer_set((void *)0xdeadbeef);
+    return floppy_main(NULL);
+}
+
 int main(void)
 {
     static const char * const board_name[] = {
@@ -4270,20 +4291,7 @@ int main(void)
 
         banner();
 
-        arena_init();
-        usbh_msc_buffer_set(arena_alloc(512));
-        while ((f_mount(&fatfs, "", 1) != FR_OK) && !cfg.usb_power_fault) {
-            maybe_show_version();
-            check_buttons();
-            usbh_msc_process();
-        }
-        if (f_unlink("FF_UPD.FLG") == FR_OK) {
-            printk("Firmware update requested by FF_UPD.FLG\n");
-            update_firmware();
-        }
-        usbh_msc_buffer_set((void *)0xdeadbeef);
-
-        fres = F_call_cancellable(floppy_main, NULL);
+        fres = F_call_cancellable(mount_and_run_floppy, NULL);
         osd_buttons_tx = 0;
         floppy_cancel();
         floppy_arena_teardown();

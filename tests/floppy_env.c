@@ -292,7 +292,7 @@ void speaker_pulse(void)
 /* About the RAM that an STM32F105 of 64 KB leaves above the firmware's data
  * and stacks. */
 static uint8_t arena[55*1024] aligned(32);
-static uint32_t arena_used;
+static uint32_t arena_used, arena_limit = sizeof(arena);
 
 void arena_init(void)
 {
@@ -302,17 +302,33 @@ void arena_init(void)
 void *arena_alloc(uint32_t sz)
 {
     void *p = &arena[arena_used];
-    sz = (sz + 31) & ~31u;
-    if (sz > sizeof(arena) - arena_used)
-        ft_abort(__FILE__, __LINE__, "arena of %u bytes full",
-                 (unsigned int)sizeof(arena));
-    arena_used += sz;
+
+    arena_used += (sz + 31) & ~31u;
+    if (arena_used > arena_limit)
+        F_die(FR_NOT_ENOUGH_CORE);
     return p;
 }
 
 uint32_t arena_avail(void)
 {
-    return sizeof(arena) - arena_used;
+    return arena_limit - arena_used;
+}
+
+void arena_test_set_size(uint32_t sz)
+{
+    arena_limit = min_t(uint32_t, sz, sizeof(arena));
+    arena_used = 0;
+    memset(arena, 0xa5, sizeof(arena));
+}
+
+bool_t arena_test_intact(void)
+{
+    uint32_t i;
+
+    for (i = arena_limit; i < sizeof(arena); i++)
+        if (arena[i] != 0xa5)
+            return FALSE;
+    return TRUE;
 }
 
 /*
@@ -325,7 +341,7 @@ uint32_t arena_avail(void)
 #define SIDE_IRQ 10 /* EXTI4: SIDE on PB4 */
 #define WGATE_PIN 1 /* PB1, the board's MCU being in QFN32 */
 #define WGATE_IRQ 7 /* EXTI1 */
-#define WDATA_RING 1024 /* samples in the floppy code's WDATA ring */
+#define WDATA_RING 256 /* samples in the floppy code's WDATA ring */
 #define REV (im->stk_per_rev ?: time_ms(200))
 /* Ticks of the timer capturing WDATA to ticks of the clock. */
 #define TIMER_TO_CLOCK(t) ((t) / (SAMPLECLK_MHZ / TIME_MHZ))
@@ -338,6 +354,7 @@ void floppy_boot(void)
     bool_t apple2 = apple2_mode;
 
     board_reset();
+    arena_limit = sizeof(arena);
     if (apple2) {
         /* The stepper phases at rest: all off, their pins low. */
         pin_set(PA, 10, FALSE);
@@ -363,15 +380,23 @@ static int insert_fn(void *slot)
     return 0;
 }
 
+FRESULT floppy_insert_image_result(const char *name)
+{
+    FRESULT fr = image_mount(name);
+
+    if (fr == FR_OK)
+        fr = F_call_cancellable(insert_fn, image_slot());
+    if (fr == FR_OK)
+        index_time = now;
+    return fr;
+}
+
 void floppy_insert_image(const char *name)
 {
-    FRESULT fr;
+    FRESULT fr = floppy_insert_image_result(name);
 
-    if ((fr = image_mount(name)) != FR_OK)
-        ft_abort(__FILE__, __LINE__, "mounting %s gave %d", name, fr);
-    if ((fr = F_call_cancellable(insert_fn, image_slot())) != FR_OK)
+    if (fr != FR_OK)
         ft_abort(__FILE__, __LINE__, "inserting %s gave %d", name, fr);
-    index_time = now;
 }
 
 void floppy_head(unsigned int cyl, unsigned int head)
@@ -464,7 +489,7 @@ void host_write_at(uint32_t start, const uint8_t *cells, uint32_t nr_cells,
         j = (int)((seed >> 16) % (2*jitter + 1)) - (int)jitter;
         t = (i + 1) * ticks + j;
         ring[prod++ % WDATA_RING] = t;
-        if ((prod % 128) == 0) {
+        if ((prod % (WDATA_RING/2)) == 0) {
             *cndtr = wdata_count(prod);
             irq_raise(DMA1_CH2_IRQ);
             run_until(t0 + TIMER_TO_CLOCK(t));

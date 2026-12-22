@@ -10,6 +10,12 @@
  * See the file COPYING for more details, or visit <http://unlicense.org>.
  */
 
+#if MCU == MCU_stm32f105
+#define DMA_RING_SZ 256
+#else
+#define DMA_RING_SZ 1024
+#endif
+
 /* A DMA buffer for running a timer associated with a floppy-data I/O pin. */
 struct dma_ring {
     /* Current state of DMA (RDATA): 
@@ -36,7 +42,7 @@ struct dma_ring {
         uint16_t prev_sample; /* dma_wr: previous CCRx sample value */
     };
     /* DMA ring buffer of timer values (ARR or CCRx). */
-    uint16_t buf[1024];
+    uint16_t buf[DMA_RING_SZ];
 };
 
 /* DMA buffers are permanently allocated while a disk image is loaded, allowing 
@@ -144,11 +150,12 @@ static void floppy_init_irqs(void)
 static struct dma_ring *dma_ring_alloc(void)
 {
     struct dma_ring *dma = arena_alloc(sizeof(*dma));
+
     memset(dma, 0, offsetof(struct dma_ring, buf));
     return dma;
 }
 
-/* Allocate floppy resources and mount the given image. 
+/* Allocate floppy resources and mount the given image.
  * On return: dma_rd, dma_wr, image and index are all valid. */
 static void floppy_mount(struct slot *slot)
 {
@@ -158,7 +165,9 @@ static void floppy_mount(struct slot *slot)
     FSIZE_t fastseek_sz;
     DWORD *cltbl;
     FRESULT fr;
-    int max_ring_kb = (ram_kb >= 128) ? 64 : (ram_kb >= 64) ? 32 : 8;
+    uint32_t cltbl_nr;
+    int max_ring_kb = (ram_kb >= 128) ? 64 : (ram_kb >= 64) ? 32
+        : (MCU == MCU_stm32f105) ? 16 : 8;
 
     do {
 
@@ -172,8 +181,12 @@ static void floppy_mount(struct slot *slot)
 
         /* Create a fast-seek cluster table for the image. */
 #define MAX_FILE_FRAGS 511 /* up to a 4kB cluster table */
+        if (arena_avail() < sizeof(*cltbl))
+            F_die(FR_NOT_ENOUGH_CORE);
         cltbl = arena_alloc(0);
-        *cltbl = (MAX_FILE_FRAGS + 1) * 2;
+        cltbl_nr = min_t(uint32_t, (MAX_FILE_FRAGS + 1) * 2,
+            arena_avail() / sizeof(*cltbl));
+        *cltbl = cltbl_nr;
         fatfs_from_slot(&im->fp, slot, FA_READ);
         fastseek_sz = f_size(&im->fp);
         if (fastseek_sz == 0) {
@@ -184,7 +197,7 @@ static void floppy_mount(struct slot *slot)
             fr = f_lseek(&im->fp, CREATE_LINKMAP);
             printk("Fast Seek: %u frags\n", (*cltbl / 2) - 1);
             if (fr == FR_OK) {
-                DWORD *_cltbl = arena_alloc(*cltbl * 4);
+                DWORD *_cltbl = arena_alloc(*cltbl * sizeof(*_cltbl));
                 ASSERT(_cltbl == cltbl);
             } else if (fr == FR_NOT_ENOUGH_CORE) {
                 printk("Fast Seek: FAILED\n");
@@ -201,7 +214,7 @@ static void floppy_mount(struct slot *slot)
         im->bufs.write_bc.len = max_ring_kb*1024; /* power of two */
         im->bufs.write_bc.p = arena_alloc(im->bufs.write_bc.len);
 
-        /* Read BC buffer overlaps the second half of the write BC buffer. This 
+        /* Read BC buffer overlaps the second half of the write BC buffer. This
          * is because:
          *  (a) The read BC buffer does not need to absorb such large latencies
          *      (reads are much more predictable than writes to mass storage).
@@ -222,9 +235,8 @@ static void floppy_mount(struct slot *slot)
         im->bufs.write_data.len = arena_avail();
         im->bufs.write_data.p = arena_alloc(im->bufs.write_data.len);
         im->bufs.read_data = im->bufs.write_data;
-
-        /* Minimum allowable buffer space. */
-        ASSERT(im->bufs.read_data.len >= 10*1024);
+        if (im->bufs.read_data.len < 8*512)
+            F_die(FR_NOT_ENOUGH_CORE);
 
         /* Mount the image file. */
         image_open(im, slot, cltbl);

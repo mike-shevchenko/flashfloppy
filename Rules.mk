@@ -66,6 +66,11 @@ $(level) := y
 
 FLAGS += $(MCU_FLAG) $(TARGET_FLAG) $(LEVEL_FLAG)
 
+# On-device diagnostics omit LFN; host tools retain it for development.
+ifneq ($(filter $(level),debug logfile),)
+FLAGS += -DDIAGNOSTIC_BUILD=1
+endif
+
 # fw307=y|n overrides the default support of the Apple2 phases' wiring of
 # Gotek firmware 307 (APPLE2_FW307 in src/gotek/floppy.c).
 ifneq ($(fw307),)

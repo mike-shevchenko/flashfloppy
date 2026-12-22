@@ -39,6 +39,7 @@ static void handle_fr(FRESULT fr)
 void F_die(FRESULT fr)
 {
     handle_fr(fr);
+    __builtin_unreachable();
 }
 
 static BYTE mask_mode(BYTE mode)

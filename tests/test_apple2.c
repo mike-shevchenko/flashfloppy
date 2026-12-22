@@ -1333,6 +1333,50 @@ TEST(apple2_write_hfe_sync_flux)
         hfe_flux(A2_CELL + 2, A2_CELL / 10, TRUE, offsets[i]);
 }
 
+TEST(apple2_small_staging)
+{
+    unsigned int t;
+
+    make_nib62();
+    drive_reset();
+    set_apple2_mode(TRUE);
+    make_disk(disk, 35);
+    for (t = 0; t < 35; t++)
+        make_track(&want[t*TRK_LEN], disk, t, dos_order, 0);
+    drive_add("MADEUP.NIB", want, 35*TRK_LEN);
+    CHECK_EQ(image_mount_with_staging("MADEUP.NIB", 8*1024 - 1),
+             FR_NOT_ENOUGH_CORE);
+    CHECK_EQ(image_mount_with_staging("MADEUP.NIB", 8*1024), FR_OK);
+}
+
+TEST(apple2_small_arena_fragmented_hfe)
+{
+    uint32_t len, limit;
+
+    make_nib62();
+    make_disk(disk, 35);
+    make_track(want, disk, 0, dos_order, 0);
+    len = make_hfe(file, 0xff, TRUE);
+
+    for (limit = 0; limit <= 32*1024; limit += 512) {
+        FRESULT fr;
+
+        drive_reset();
+        set_apple2_mode(TRUE);
+        drive_add_fragmented("FRAG.HFE", file, len);
+        floppy_boot();
+        arena_test_set_size(limit);
+        fr = floppy_insert_image_result("FRAG.HFE");
+        if ((fr != FR_OK) && (fr != FR_NOT_ENOUGH_CORE))
+            ft_fail(__FILE__, __LINE__, "arena %u: mount gave %d", limit, fr);
+        CHECK(arena_test_intact());
+        if (fr == FR_OK)
+            CHECK_EQ(image_stream(TRACK(0), got, TRK_LEN*2), TRK_LEN*2);
+        floppy_cancel();
+        CHECK(arena_test_intact());
+    }
+}
+
 /*
  * Local variables:
  * mode: C

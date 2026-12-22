@@ -11,7 +11,7 @@
 
 FRESULT F_call_cancellable(int (*fn)(void *), void *arg);
 
-void F_die(FRESULT fr);
+void F_die(FRESULT fr) __attribute__((noreturn));
 /* What @fr means, in 12 characters at most; "" for a code that cannot
  * occur. */
 const char *fresult_hint(FRESULT fr);

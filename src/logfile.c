@@ -10,7 +10,7 @@
  */
 
 /* We buffer logging in a ring buffer. */
-static char ring[4096];
+static char ring[1024];
 #define MASK(x) ((x)&(sizeof(ring)-1))
 static unsigned int cons, prod;
 
