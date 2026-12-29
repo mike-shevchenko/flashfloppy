@@ -24,6 +24,9 @@
 #ifndef FFEMU_MULTI
 #define FFEMU_MULTI 0
 #endif
+#ifndef FFEMU_DEFAULT_MCU
+#define FFEMU_DEFAULT_MCU EMU_MCU_at32f415
+#endif
 
 #include <signal.h>
 #include <stdbool.h>

@@ -10,10 +10,16 @@
 
 #define WDATA_CH 2
 #define RDATA_CH 3
+#define WDATA_CAPTURE_IRQ 27
+#if MCU == MCU_at32f435
+#define WDATA_IRQ 57
+#define RDATA_IRQ 58
+#define DEFAULT_RING 1024
+#else
 #define WDATA_IRQ 12
 #define RDATA_IRQ 13
-#define WDATA_CAPTURE_IRQ 27
 #define DEFAULT_RING 256
+#endif
 
 static struct {
     unsigned int wdata_prev;

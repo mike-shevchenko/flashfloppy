@@ -61,7 +61,7 @@ static volatile int request;
  * Interrupt controller.
  */
 
-#define NR_IRQS 64
+#define NR_IRQS 96
 #define PRI_THREAD 0x100u /* lower than any interrupt priority */
 
 static volatile uint32_t pend[NR_IRQS/32], enab[NR_IRQS/32];

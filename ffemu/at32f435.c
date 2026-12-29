@@ -80,10 +80,27 @@ struct i2c emu435_i2c[2];
  * are set to. */
 void at435_gpio_configure_pin(GPIO gpio, unsigned int pin, unsigned int mode)
 {
+    gpio_write_pin(gpio, pin, mode >> 7);
+    gpio->moder = (gpio->moder & ~(3u << (pin << 1)))
+        | ((mode & 3) << (pin << 1));
+    mode >>= 2;
+    gpio->otyper = (gpio->otyper & ~(1u << pin)) | ((mode & 1) << pin);
+    mode >>= 1;
+    gpio->odrvr = (gpio->odrvr & ~(3u << (pin << 1)))
+        | ((mode & 3) << (pin << 1));
+    mode >>= 2;
+    gpio->pupdr = (gpio->pupdr & ~(3u << (pin << 1)))
+        | ((mode & 3) << (pin << 1));
 }
 
 void gpio_set_af(GPIO gpio, unsigned int pin, unsigned int af)
 {
+    if (pin < 8) {
+        gpio->afrl = (gpio->afrl & ~(15u << (pin << 2))) | (af << (pin << 2));
+    } else {
+        pin -= 8;
+        gpio->afrh = (gpio->afrh & ~(15u << (pin << 2))) | (af << (pin << 2));
+    }
 }
 
 /*

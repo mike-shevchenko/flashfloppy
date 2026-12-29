@@ -24,17 +24,11 @@ struct stk emu_stk;
 struct scb emu_scb;
 struct nvic emu_nvic;
 struct dbg emu_dbg;
-struct flash emu_flash;
-struct pwr emu_pwr;
 struct bkp emu_bkp;
-struct rcc emu_rcc;
-struct gpio emu_gpio[7];
-struct afio emu_afio;
 struct exti emu_exti;
 struct dma emu_dma[2];
 struct tim emu_tim[7];
 struct spi emu_spi[3];
-struct i2c emu_i2c[2];
 struct usart emu_usart[3];
 struct usb_otg emu_usb_otg;
 
@@ -42,14 +36,11 @@ struct usb_otg emu_usb_otg;
 void IRQ_6(void);
 void IRQ_7(void);
 void IRQ_10(void);
-void IRQ_12(void);
-void IRQ_13(void);
 void IRQ_14(void);
 void IRQ_15(void);
 void IRQ_16(void);
 void IRQ_17(void);
 void IRQ_23(void);
-void IRQ_30(void);
 void IRQ_31(void);
 void IRQ_32(void);
 void IRQ_33(void);
@@ -57,7 +48,17 @@ void IRQ_34(void);
 void IRQ_27(void);
 void IRQ_28(void);
 void IRQ_40(void);
+#if MCU == MCU_at32f435
+void IRQ_50(void);
+void IRQ_57(void);
+void IRQ_58(void);
+void IRQ_85(void);
+#else
+void IRQ_12(void);
+void IRQ_13(void);
+void IRQ_30(void);
 void IRQ_43(void);
+#endif
 /* The AT32F435's display driver's, and the model of its I2C2. */
 void at435_IRQ_33(void);
 void at435_IRQ_34(void);
@@ -70,14 +71,23 @@ void emu_irq_vector(unsigned int nr)
     case 6: IRQ_6(); break;   /* EXTI0: SELA */
     case 7: IRQ_7(); break;   /* EXTI1: WGATE on QFN32 */
     case 10: IRQ_10(); break; /* EXTI4: SIDE */
+#if MCU == MCU_at32f435
+    case 57: IRQ_57(); break; /* DMA1 channel 2: WDATA */
+    case 58: IRQ_58(); break; /* DMA1 channel 3: RDATA */
+#else
     case 12: IRQ_12(); break; /* DMA1 channel 2: WDATA */
     case 13: IRQ_13(); break; /* DMA1 channel 3: RDATA */
+#endif
     case 14: IRQ_14(); break; /* DMA1 channel 4: I2C2 transmit */
     case 15: IRQ_15(); break; /* DMA1 channel 5: I2C2 receive */
     case 16: IRQ_16(); break; /* DMA1 channel 6: I2C1 transmit */
     case 17: IRQ_17(); break; /* DMA1 channel 7: I2C1 receive */
     case 23: IRQ_23(); break; /* EXTI9_5 */
+#if MCU == MCU_at32f435
+    case 50: IRQ_50(); break; /* TIM5 */
+#else
     case 30: IRQ_30(); break; /* TIM4 */
+#endif
     case 31: IRQ_31(); break; /* I2C1 event */
     case 32: IRQ_32(); break; /* I2C1 error */
     case 33: /* I2C2 event */
@@ -93,7 +103,11 @@ void emu_irq_vector(unsigned int nr)
 #if (TARGET == TARGET_shugart) || (TARGET == TARGET_multi)
     case 28: IRQ_28(); break; /* TIM2: STEP, in Shugart mode */
 #endif
+#if MCU == MCU_at32f435
+    case 85: IRQ_85(); break; /* the floppy interface's soft IRQ */
+#else
     case 43: IRQ_43(); break; /* the floppy interface's soft IRQ */
+#endif
     default:
         printk("ffemu: no handler for IRQ %u\n", nr);
         break;
@@ -226,8 +240,12 @@ static void fdd_pins(uint32_t *pa, uint32_t *pb)
 
     if (in & EMU_FDD_SEL)
         *pa &= ~m(PA_SEL0);
-    if (in & EMU_FDD_WRITE)
+    if (in & EMU_FDD_WRITE) {
         *pb &= ~m(PB_WGATE);
+#if MCU == MCU_at32f435
+        *pb &= ~m(9);
+#endif
+    }
     if (!emu_in_fdd_wdata)
         *pa &= ~m(8);
     if (in & EMU_FDD_MOTOR)
@@ -306,10 +324,17 @@ static void wpr_sync(uint64_t now)
  * or an alternate function leaves the line to the pull-up. */
 static bool_t pb_high(unsigned int pin)
 {
+#if MCU == MCU_at32f435
+    unsigned int mode = (emu_gpio[1].moder >> (pin * 2)) & 3;
+
+    if (mode != 1)
+        return TRUE;
+#else
     unsigned int cnf = (emu_gpio[1].crl >> (pin * 4)) & 0xf;
 
     if (((cnf & 3) == 0) || (cnf & 8))
         return TRUE;
+#endif
     return !!(pb_odr & m(pin));
 }
 
@@ -375,16 +400,20 @@ static void gpio_sync(uint64_t now)
     exti_sync();
 }
 
-/*
- * TIM4: timer.c programs it as a one-shot down to the next deadline.
- */
+/* timer.c programs a one-shot down to the next deadline. */
 
 static bool_t tim_armed;
 static uint64_t tim_deadline_ns;
 
 static void tim_sync(uint64_t now)
 {
+#if MCU == MCU_at32f435
+    struct tim *t = &emu_tim[4];
+    const unsigned int irq = 50;
+#else
     struct tim *t = &emu_tim[3];
+    const unsigned int irq = 30;
+#endif
 
     /* Writing EGR.UG marks every reprogramming. */
     if (t->egr & TIM_EGR_UG) {
@@ -408,7 +437,7 @@ static void tim_sync(uint64_t now)
         t->cr1 &= ~TIM_CR1_CEN; /* one-pulse mode */
         t->sr |= TIM_SR_UIF;
         if (t->dier & TIM_DIER_UIE)
-            emu_irqx_set_pending(30);
+            emu_irqx_set_pending(irq);
     }
 }
 
@@ -420,6 +449,7 @@ static uint64_t earlier(uint64_t a, uint64_t b)
     return a;
 }
 
+#if MCU == MCU_stm32f105
 /*
  * I2C master, STM32F1 style, and the DMA channels that feed it and that it
  * fills.
@@ -447,6 +477,7 @@ static struct i2c_model {
       .rx = &emu_dma[0].ch[5-1], .rx_ch = 5,
       .irq_ev = 33, .irq_er = 34, .irq_dma_tx = 14, .irq_dma_rx = 15 }
 };
+#endif
 
 /* DMA address registers hold only 32 bits of a firmware pointer. The rest is
  * the same as for any other object in the program image. */
@@ -469,6 +500,7 @@ void *emu_ptr32(uint32_t lo)
     return ptr32(lo);
 }
 
+#if MCU == MCU_stm32f105
 static void i2c_sync(struct i2c_model *m, uint64_t now)
 {
     volatile struct i2c *r = m->r;
@@ -598,6 +630,7 @@ static void i2c_sync(struct i2c_model *m, uint64_t now)
     if ((r->cr2 & I2C_CR2_ITERREN) && (r->sr1 & I2C_SR1_ERRORS))
         emu_irqx_set_pending(m->irq_er);
 }
+#endif
 
 static void dma_sync(void)
 {
@@ -610,18 +643,26 @@ static void dma_sync(void)
 static void bus_sync(uint64_t now)
 {
     dma_sync();
+#if MCU == MCU_at32f435
+    at435_bus_sync(now);
+#else
     if (emu_mcu == EMU_MCU_at32f435) {
         at435_bus_sync(now);
         return;
     }
     i2c_sync(&i2c_model[0], now);
     i2c_sync(&i2c_model[1], now);
+#endif
 }
 
 uint64_t emu_hw_due_ns(void)
 {
     uint64_t due = earlier(
         tim_armed ? tim_deadline_ns : 0, emu_floppy_data_due_ns());
+
+#if MCU == MCU_at32f435
+    return earlier(due, at435_bus_due_ns());
+#else
     unsigned int i;
 
     if (emu_mcu == EMU_MCU_at32f435)
@@ -630,6 +671,7 @@ uint64_t emu_hw_due_ns(void)
         if (i2c_model[i].dma_active)
             due = earlier(due, i2c_model[i].dma_done_ns);
     return due;
+#endif
 }
 
 /* One thread at a time updates the models; a tick that arrives while a thread
@@ -679,14 +721,19 @@ void emu_hw_init(void)
 {
     unsigned int i;
 
-    /* AT32F415 in QFN32: the SFRKC30.AT2 board. */
     emu_scb.cpuid = 0x410fc241;     /* Cortex-M4 */
+#if MCU == MCU_at32f435
+    emu_dbg.mcu_idcode = 0;
+#else
     emu_dbg.mcu_idcode = 0x700301c6;
+#endif
 
     for (i = 0; i < ARRAY_SIZE(emu_gpio); i++)
         emu_gpio[i].idr = 0xffff;
+#if MCU == MCU_stm32f105
     for (i = 0; i < ARRAY_SIZE(emu_i2c); i++)
         emu_i2c[i].dr = DR_IDLE;
+#endif
     emu_floppy_data_init();
     barrier();
     hw_ready = TRUE;
@@ -694,8 +741,12 @@ void emu_hw_init(void)
 
 const char *emu_board_name(void)
 {
+#if MCU == MCU_at32f435
+    return "SFRKC30.AT4.35 (AT32F435, LQFP64)";
+#else
     return (emu_mcu == EMU_MCU_at32f435) ? "SFRKC30.AT2, AT32F435 display"
         : "SFRKC30.AT2 (AT32F415, QFN32)";
+#endif
 }
 
 /*

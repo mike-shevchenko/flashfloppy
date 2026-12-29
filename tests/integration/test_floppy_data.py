@@ -12,10 +12,11 @@ SETTINGS = ["display = hd44780-16x2"]
 
 
 class FloppyData(unittest.TestCase):
+    PROGRAM = "ffemu-apple2"
 
     def test_read_events(self):
         r = fr.run(
-            "ffemu-apple2",
+            self.PROGRAM,
             ["wait 10000 log Name:", "events on", "run-to 230000000",
              "events off", "floppy-data"],
             settings=SETTINGS, files=DSK, timeout=60)
@@ -50,7 +51,7 @@ class FloppyData(unittest.TestCase):
         commands += ["run-to %d" % (now + 4000), "floppy-data",
                      "fdd-set 011 1", "run-to %d" % (now + 20000000)]
         r = fr.run(
-            "ffemu-apple2", commands, settings=SETTINGS, files=DSK, timeout=60)
+            self.PROGRAM, commands, settings=SETTINGS, files=DSK, timeout=60)
         line = next(x for x in r.lines if x.startswith("floppy-data:"))
         match = re.search(
             r"inputs (\d+) starts (\d+) polarity (\d+) edges (\d+) missed (\d+) "
@@ -62,7 +63,7 @@ class FloppyData(unittest.TestCase):
     def test_usb_write_latency(self):
         def mount_time(delay_us):
             r = fr.run(
-                "ffemu-apple2",
+                self.PROGRAM,
                 ["usb-latency 0 %d" % delay_us, "wait 10000 log Name:"],
                 settings=SETTINGS, files=DSK, timeout=30)
             waits = r.waits()
@@ -71,6 +72,10 @@ class FloppyData(unittest.TestCase):
             return waits[0][3]
 
         self.assertEqual(mount_time(100000) - mount_time(0), 100)
+
+
+class FloppyDataAT435(FloppyData):
+    PROGRAM = "ffemu-multi-at435"
 
 
 if __name__ == "__main__":

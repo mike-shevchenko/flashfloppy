@@ -689,7 +689,7 @@ void rc_load(void)
     config.style = STYLE_braille;
     config.display = DISP_ssd1306_32;
     config.lcd_rom = LCD_ROM_a00;
-    config.mcu = EMU_MCU_at32f415;
+    config.mcu = FFEMU_DEFAULT_MCU;
     config.osd = true;
     config.osd_braille = false;
     config.display_color = 8 | 6; /* bright cyan */

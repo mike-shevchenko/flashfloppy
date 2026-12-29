@@ -1,6 +1,7 @@
 # ffemu: runs the FlashFloppy user interface in a terminal, with no hardware.
 #
 # Usage: make -C ffemu [O=<path>] [TARGET=shugart|apple2|multi]
+#        [MCU=stm32f105|at32f435]
 #
 # The program is built as $(O)/out/ffemu/$(TARGET)/ffemu-$(TARGET):
 # ffemu-shugart runs the shugart firmware, ffemu-apple2 the apple2 one, and
@@ -11,10 +12,12 @@ ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))..)
 EMU := $(ROOT)/ffemu
 
 TARGET ?= shugart
-NAME := ffemu-$(TARGET)
+MCU ?= stm32f105
+MCU_SUFFIX := $(if $(filter at32f435,$(MCU)),-at435)
+NAME ?= ffemu-$(TARGET)$(MCU_SUFFIX)
 
 O ?= $(ROOT)
-OUT := $(abspath $(O))/out/ffemu/$(TARGET)
+OUT := $(abspath $(O))/out/ffemu/$(TARGET)$(MCU_SUFFIX)
 
 CC ?= cc
 OBJCOPY ?= objcopy
@@ -34,8 +37,8 @@ Q := @
 endif
 
 # The firmware half: firmware sources as they are, plus the stand-ins for the
-# hardware they need. The model is an AT32F415, which shares the STM32F105
-# code, and the build level is "debug" for its assertions and console output.
+# hardware they need. MCU selects AT32F415/STM32F105 or AT32F435; the build
+# level is "debug" for its assertions and console output.
 FW_SRCS := main.c config.c fs.c fs_hint.c volume.c cache.c crc.c string.c util.c
 FW_SRCS += time.c timer.c build_info.c spi.c sd_spi.c
 FW_SRCS += fatfs/ff.c charset.c
@@ -43,7 +46,7 @@ FW_SRCS += display/display.c display/lcd_stm32f105.c display/led_7seg.c
 FW_SRCS += gotek/board.c gotek/speaker.c floppy.c
 FW_SRCS += image/image.c image/adf.c image/dsk.c image/hfe.c image/img.c
 FW_SRCS += image/da.c image/dummy.c image/mfm.c image/apple2.c
-EMU_FW_SRCS := hw.c stubs.c at32f435.c floppy_data.c
+EMU_FW_SRCS := hw.c stubs.c at32f435.c floppy_data.c f105_support.c
 # Display fonts, generated from fonts/ as in src/display/Makefile.
 FONTS := 6x16 8x16 7x8 8x8
 $(OUT)/gen/oled_font_7x8.c $(OUT)/gen/oled_font_8x8.c: font_extent := cyr
@@ -67,7 +70,7 @@ FW_CFLAGS += -fno-tree-loop-distribute-patterns
 FW_CFLAGS += -Wall -Werror -Wno-format -Wno-unused-value
 FW_CFLAGS += -iquote $(ROOT)/inc -iquote $(EMU) -iquote $(OUT)
 FW_CFLAGS += -include $(EMU)/decls.h
-FW_CFLAGS += -DMCU=MCU_stm32f105 -DTARGET=TARGET_$(TARGET) -DLEVEL=LEVEL_debug
+FW_CFLAGS += -DMCU=MCU_$(MCU) -DTARGET=TARGET_$(TARGET) -DLEVEL=LEVEL_debug
 FW_CFLAGS += -MMD -MP
 # Extra debug flags just for ffemu
 FW_CFLAGS += -ftrivial-auto-var-init=pattern
@@ -86,6 +89,11 @@ $(patsubst %.c,$(OUT)/fw/%.o,$(FW_SRCS)): \
 HOST_CFLAGS := -std=gnu11 -O2 -g -Wall -Werror -D_GNU_SOURCE
 HOST_CFLAGS += -iquote $(ROOT)/inc
 HOST_CFLAGS += -DNCURSES_WIDECHAR=1 -DFFEMU_NAME='"$(NAME)"'
+ifeq ($(MCU),at32f435)
+HOST_CFLAGS += -DFFEMU_DEFAULT_MCU=EMU_MCU_at32f435
+else
+HOST_CFLAGS += -DFFEMU_DEFAULT_MCU=EMU_MCU_at32f415
+endif
 ifeq ($(TARGET),apple2)
 HOST_CFLAGS += -DFFEMU_APPLE2=1
 endif
@@ -158,6 +166,8 @@ $(OUT)/fw/display/lcd_stm32f105.o $(OUT)/emu/at32f435.o: \
 
 # at32f435.c has the AT32F435's display driver, which it builds for that MCU.
 $(OUT)/emu/at32f435.o: FW_CFLAGS += -UMCU -DMCU=MCU_at32f435
+$(OUT)/fw/display/lcd_stm32f105.o $(OUT)/emu/f105_support.o: \
+    FW_CFLAGS += -UMCU -DMCU=MCU_stm32f105
 
 .PHONY: $(ROOT)/src/build_info.c
 $(OUT)/fw/build_info.o: FW_CFLAGS += -DFW_VER="\"$(VER)\""

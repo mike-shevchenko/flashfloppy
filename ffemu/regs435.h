@@ -108,3 +108,8 @@ extern struct i2c emu435_i2c[2];
 #define USART2_BASE  EMU_BASE(emu_usart[1])
 #define USART3_BASE  EMU_BASE(emu_usart[2])
 #define USB_OTG_BASE EMU_BASE(emu_usb_otg)
+
+/* Common peripheral model names resolve to this MCU's register blocks. */
+#define emu_gpio emu435_gpio
+#define emu_afio emu435_syscfg
+#define emu_i2c emu435_i2c

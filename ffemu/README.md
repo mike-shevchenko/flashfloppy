@@ -18,7 +18,7 @@ Written with the help of Claude and Kimi AI.
 
 ## Building
 
-    make -C ffemu [O=<path>] [TARGET=shugart|apple2|multi]
+    make -C ffemu [O=<path>] [TARGET=shugart|apple2|multi] [MCU=stm32f105|at32f435]
 
 The plain `make` at the repo root builds all the ffemu flavors including the
 minimal_ui one, along with the firmware and with the same `O=`, so that a
@@ -39,13 +39,15 @@ detecting which one it is connected to as it boots, and in its Apple2 mode
 lists only the Apple2 images, HFE, .nib, .nic, .dsk, .do and .po. In these two,
 the board and floppy code is that of the release, which keeps the rotary
 encoder where a debug build puts two stepper phases. The programs keep their
-settings and logs apart, in `ffemu-shugart/`, `ffemu-apple2/` and
-`ffemu-multi/` of the directories below. The build needs a C compiler,
+settings and logs apart, in `ffemu-shugart/`, `ffemu-apple2/`, `ffemu-multi/`
+and `ffemu-multi-at435/` of the directories below. The build needs a C compiler,
 `objcopy`, Python 3 (for the font and configuration generators of the firmware
 build) and the wide-character "ncurses" library with its headers:
 `ncurses-devel` on Cygwin/MSYS2, `libncurses-dev` on Debian and Ubuntu. On
 Cygwin/MSYS2 everything but the runtime DLL is linked statically, so the
 program built there also runs in any Git Bash.
+
+`TARGET=multi MCU=at32f435` builds `out/ffemu/multi-at435/ffemu-multi-at435`, with the whole firmware and board model compiled for SFRKC30.AT4.35: its GPIO/I2C, TIM5, IRQ map, 384 KB arena and 1'024-entry floppy DMA rings. It defaults to `mcu = 435`; the ordinary programs model AT32F415 and use that setting only to substitute the AT32F435 display driver.
 
 For a Windows with no MSYS2, Cygwin or Git Bash, `ffemu/win/mk_dist.sh <out>
 <folder>`, run in the MSYS2 shell after the build, makes `<folder>` from the

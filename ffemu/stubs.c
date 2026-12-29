@@ -15,11 +15,17 @@
  * MCU bring-up, delays and reset: src/mcu_stm32f105.c, src/cortex.c.
  */
 
+#if MCU == MCU_at32f435
+unsigned int sysclk_mhz = 288;
+unsigned int apb1_mhz = 144;
+unsigned int ram_kb = 384;
+#else
 unsigned int sysclk_mhz = 144;
 unsigned int apb1_mhz = 72;
+unsigned int ram_kb = 32;
+#endif
 bool_t is_artery_mcu = TRUE;
 unsigned int flash_page_size = FLASH_PAGE_SIZE;
-unsigned int ram_kb = 32;
 
 volatile uint32_t _reset_flag;
 uint32_t _thread_stackbottom[1], _irq_stackbottom[1];
@@ -64,27 +70,23 @@ void system_reset(void)
     emu_reset();
 }
 
-void gpio_configure_pin(GPIO gpio, unsigned int pin, unsigned int mode)
-{
-    gpio_write_pin(gpio, pin, mode >> 4);
-    mode &= 0xfu;
-    if (pin >= 8) {
-        pin -= 8;
-        gpio->crh = (gpio->crh & ~(0xfu<<(pin<<2))) | (mode<<(pin<<2));
-    } else {
-        gpio->crl = (gpio->crl & ~(0xfu<<(pin<<2))) | (mode<<(pin<<2));
-    }
-}
-
 void _exti_route(unsigned int px, unsigned int pin)
 {
     unsigned int n = pin >> 2;
     unsigned int s = (pin & 3) << 2;
+#if MCU == MCU_at32f435
+    uint32_t exticr = syscfg->exticr[n];
+#else
     uint32_t exticr = afio->exticr[n];
+#endif
     ASSERT(!in_exception()); /* no races please */
     exticr &= ~(0xf << s);
     exticr |= px << s;
+#if MCU == MCU_at32f435
+    syscfg->exticr[n] = exticr;
+#else
     afio->exticr[n] = exticr;
+#endif
 }
 
 /*
@@ -1081,12 +1083,15 @@ int emu_flash_order_fits(const void *cfg, int oled, unsigned int height,
 }
 
 /*
- * Heap: src/arena.c. The real one is what is left of the 32 kB of RAM above
- * the firmware's own data, 26.5 kB. Structures holding pointers are larger
- * here, so the emulated heap is larger by a similar proportion.
+ * Heap: src/arena.c. Its size follows the MCU's RAM; structures holding
+ * pointers are larger here, so the emulated heap leaves extra room.
  */
 
+#if MCU == MCU_at32f435
+static char heap[384*1024] aligned(8);
+#else
 static char heap[32*1024] aligned(8);
+#endif
 static char *heap_p;
 #define heap_top (heap + sizeof(heap))
 
