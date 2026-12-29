@@ -13,8 +13,8 @@
  * capture of STEP; the two GPIO lines of the 7-segment LED display; the
  * one-shot timer behind timer.c; the I2C master with its
  * DMA channel, which carries the display traffic, or the AT32F435's, which
- * at32f435.c models for that MCU's display driver. The floppy data timers
- * and their DMA channels are mere registers: no data flows.
+ * at32f435.c models for that MCU's display driver. Floppy data timers and
+ * their DMA channels are modeled in floppy_data.c.
  *
  * This is free and unencumbered software released into the public domain.
  * See the file COPYING for more details, or visit <http://unlicense.org>.
@@ -228,6 +228,8 @@ static void fdd_pins(uint32_t *pa, uint32_t *pb)
         *pa &= ~m(PA_SEL0);
     if (in & EMU_FDD_WRITE)
         *pb &= ~m(PB_WGATE);
+    if (!emu_in_fdd_wdata)
+        *pa &= ~m(8);
     if (in & EMU_FDD_MOTOR)
         *pb &= ~(m(PB_MOTOR) | m(PB_MOTOR2));
     if (emu_fdd_type == EMU_FDD_TYPE_apple2) {
@@ -278,6 +280,26 @@ static uint64_t rot_next_ns;
 /* Port B's output register, as the firmware's writes to the set/reset and
  * the reset registers leave it. */
 static uint32_t pb_odr;
+static bool_t wpr_valid;
+static unsigned int wpr_prev;
+
+int emu_fdd_wpr_level(void)
+{
+    return (emu_in_fdd & EMU_FDD_SEL) ? !!(pb_odr & m(5)) : 1;
+}
+
+static void wpr_sync(uint64_t now)
+{
+    unsigned int level = emu_fdd_wpr_level();
+
+    if (!wpr_valid) {
+        wpr_valid = TRUE;
+        wpr_prev = level;
+    } else if (level != wpr_prev) {
+        wpr_prev = level;
+        emu_fdd_output_event("wpr", now, level);
+    }
+}
 
 /* Whether port B pin @pin is high: its output bit when it is a plain
  * output, push-pull or open-drain, which the pull-up completes; an input
@@ -338,6 +360,7 @@ static void gpio_sync(uint64_t now)
     if (!(rot_state & 2))
         pa &= ~m(PIN_ROT_B);
     fdd_pins(&pa, &pb);
+    wpr_sync(now);
 
     /* The LED display's lines as driven, DAT pulled low by it for an ACK. */
     led_clk = pb_high(PB_LED_CLK);
@@ -597,7 +620,8 @@ static void bus_sync(uint64_t now)
 
 uint64_t emu_hw_due_ns(void)
 {
-    uint64_t due = tim_armed ? tim_deadline_ns : 0;
+    uint64_t due = earlier(
+        tim_armed ? tim_deadline_ns : 0, emu_floppy_data_due_ns());
     unsigned int i;
 
     if (emu_mcu == EMU_MCU_at32f435)
@@ -632,8 +656,10 @@ void emu_hw_sync(void)
         return;
 
     now = emu_time_ns();
+    emu_floppy_input_sync(now);
     gpio_sync(now);
     tim_sync(now);
+    emu_floppy_data_sync(now);
     bus_sync(now);
 
     __sync_lock_release(&busy);
@@ -661,6 +687,7 @@ void emu_hw_init(void)
         emu_gpio[i].idr = 0xffff;
     for (i = 0; i < ARRAY_SIZE(emu_i2c); i++)
         emu_i2c[i].dr = DR_IDLE;
+    emu_floppy_data_init();
     barrier();
     hw_ready = TRUE;
 }

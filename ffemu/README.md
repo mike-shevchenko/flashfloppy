@@ -10,8 +10,9 @@ without flashing a device.
 
 On the floppy interface, the keyboard also stands in for the host computer's
 signals that select the drive and move its head, so that the track display can
-be watched as a computer would drive it. An image can be selected and is
-opened, so a bad image is reported as on the device, but no data flows.
+be watched as a computer would drive it. An image can be selected and opened,
+so a bad image is reported as on the device. Scripts can additionally drive
+and observe the read/write data streams, as described under Scripting.
 
 Written with the help of Claude and Kimi AI.
 
@@ -340,9 +341,9 @@ schematics, whatever its voltage, with the key that changes it below:
   computer does between seeks; the state they were in is kept, and the next
   press goes on from it.
 
-The write signal comes with no data, which ffemu does not emulate: the firmware
-shows a write in progress on its display as the device does, and the write
-brings nothing to the image.
+The keyboard's write signal comes with no data: the firmware shows a write in
+progress on its display as the device does, and the write brings nothing to the
+image. The script interface can supply a timed WDATA stream instead.
 
 In `ffemu-multi`, the Externals dialog (key `8`) chooses the FDD type between the two as well, and power-cycles the device for a change. The type is kept in the settings as `fdd-type`. Separately, the firmware's `interface` option controls host detection. Its multi-firmware default, `auto`, samples the phase inputs during the 200 ms power-on settling delay, detecting Apple2 when no more than one phase is active in at least a quarter of the samples; without Apple2 it falls back to `ibmpc` on STM32F105/AT32F415 or to JC on AT32F435. `interface = apple2` forces Apple2 without detection, `interface = jc` detects Apple2 before following the jumper, and a fixed non-Apple2 interface disables detection. In `ffemu-shugart` and `ffemu-apple2` the firmware has no such choice, so the dialog does not offer it, and the type is always Shugart or always Apple2. If the selected type is Apple2 but the firmware detects Shugart, a dialog asks whether to reset the stepper phases and restart: Yes does both, while No leaves the phases and the current firmware mode unchanged.
 
@@ -359,12 +360,7 @@ display shows them as on the device, and the beeper sounds each step, unless
 `step-volume` is 0. The firmware's banner, shown while no USB drive is in, ends
 in `A2` in the Apple2 mode.
 
-The firmware's own floppy code, `src/floppy.c` with what it includes, runs in
-ffemu against models of the pins, of their EXTI interrupts and of the timer
-that captures STEP, so that the firmware itself decides what the signals do: no
-steps unless selected, none beyond `max-cyl`, the side only for a double-sided
-image, the motor as `motor-delay` says. No data flows, though: the timers and
-DMA channels of the read and write data are mere registers.
+The firmware's own floppy code, `src/floppy.c` with what it includes, runs in ffemu against models of the pins, of their EXTI interrupts and of the timer that captures STEP, so that the firmware itself decides what the signals do: no steps unless selected, none beyond `max-cyl`, the side only for a double-sided image, the motor as `motor-delay` says. The read/write data timers and their DMA channels transfer the firmware's flux streams; the native host execution is deterministic on the virtual clock, but is not cycle-accurate ARM execution.
 
 ## Timing and the console
 
@@ -540,6 +536,12 @@ them or a row of the LCD; `segments` for the LED's segments, such as
 `71 40 71` for `F-F`. A wait ends with the power cycle of a firmware reset,
 printing nothing, so a reset to come, such as the one after reading a new
 `FF.CFG`, is slept through.
+
+`run-to <ns>` runs to an absolute time on the virtual clock. `fdd-set <mask> <wdata>` immediately sets the host's floppy inputs at the current boundary; `fdd-event <ns> <mask> <wdata>` queues an atomic input event for that future time. The mask combines DE `0x001`, PH0 through PH3 `0x010` through `0x080`, and WRQ `0x100`, with one meaning logically active; WDATA is a separate physical level, resting at one and toggling on each flux reversal. Apple2 starts with mask `0x001` and WDATA one. The queue holds 1'024 events with strictly increasing times; for a longer stream, queue a batch and run beyond its end before queueing the next. The firmware thread applies queued inputs at their timestamps and services GPIO, DMA and interrupts between them. Simultaneous input changes belong to one event. `fdd-clear` drops every queued event that has not been applied yet, without changing the current inputs.
+
+`events on` prints the current physical levels and then `event rdata <time_ns> <level>` and `event wpr <time_ns> <level>` transitions; `events off` disables them. RDATA rests at one and pulses low. WPR is the level of IDC-34 pin 28, low for a writable Apple2 image. Events sharing a timestamp retain their output order. `floppy-data` prints timer, DMA and event counters for diagnosis; its late count is the number of input events applied after their timestamps, which deterministic virtual-clock scripts must keep at zero.
+
+`usb-latency <read_us> <write_us>` inserts virtual-time delays into the corresponding storage operations while the floppy timers, DMA and interrupts continue. These settings are per script run and are not saved in `ffemurc`.
 
 The integration tests in `tests/integration/` drive the ffemu programs by these
 commands, from Python 3 and its standard library alone. `make` runs them after

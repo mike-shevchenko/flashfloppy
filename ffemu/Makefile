@@ -43,7 +43,7 @@ FW_SRCS += display/display.c display/lcd_stm32f105.c display/led_7seg.c
 FW_SRCS += gotek/board.c gotek/speaker.c floppy.c
 FW_SRCS += image/image.c image/adf.c image/dsk.c image/hfe.c image/img.c
 FW_SRCS += image/da.c image/dummy.c image/mfm.c image/apple2.c
-EMU_FW_SRCS := hw.c stubs.c at32f435.c
+EMU_FW_SRCS := hw.c stubs.c at32f435.c floppy_data.c
 # Display fonts, generated from fonts/ as in src/display/Makefile.
 FONTS := 6x16 8x16 7x8 8x8
 $(OUT)/gen/oled_font_7x8.c $(OUT)/gen/oled_font_8x8.c: font_extent := cyr

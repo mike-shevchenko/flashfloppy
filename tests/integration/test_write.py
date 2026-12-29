@@ -1,7 +1,6 @@
 """The host's write signal, WGATE or the Apple2 write request: the firmware's
 write mark on each kind of display while the signal is active, gone again once
-it is off. ffemu's host sends no data with it, so such a write brings nothing
-to the image."""
+it is off. The key alone supplies no data; test_floppy_data.py drives WDATA."""
 
 import unittest
 

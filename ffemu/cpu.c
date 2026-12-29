@@ -39,6 +39,7 @@ volatile int emu_in_rotary;
 volatile unsigned int emu_out_speaker;
 /* Set up by ui_fdd_set_type() once the settings say what the computer is. */
 volatile unsigned int emu_in_fdd;
+volatile unsigned int emu_in_fdd_wdata = 1;
 volatile unsigned int emu_in_step;
 volatile int emu_mcu;
 volatile int emu_fdd_type;
@@ -328,12 +329,22 @@ uint64_t emu_time_ns(void)
 static void virt_move(uint64_t t)
 {
     uint64_t limit;
+    uint64_t due = emu_hw_due_ns();
+
+    if ((due > virt_now) && (due < t))
+        t = due;
 
     /* The firmware's files as they stand when the script takes over. */
     if (t > virt_limit)
         usb_drive_pass_written();
-    /* One read of the limit, which the script may raise meanwhile. */
-    while (t > (limit = virt_limit)) {
+    /* The limit and the queued events can both change while this thread waits. */
+    for (;;) {
+        due = emu_hw_due_ns();
+        if ((due > virt_now) && (due < t))
+            t = due;
+        limit = virt_limit;
+        if (t <= limit)
+            break;
         if (virt_now < limit)
             virt_now = limit;
         if (request != REQ_none)
@@ -390,8 +401,16 @@ void __sanitizer_cov_trace_pc(void)
 
 void emu_stk_read(void)
 {
-    if (virtual_clock)
+    if (virtual_clock) {
+        uint64_t due;
+
         virt_move(virt_now + VIRT_READ_NS);
+        due = emu_hw_due_ns();
+        if (!irq_depth && (due != 0) && (due <= virt_now)) {
+            emu_hw_sync();
+            irq_run();
+        }
+    }
 }
 
 bool cpu_clock_virtual(void)
@@ -594,10 +613,13 @@ void emu_relax(void)
     emu_fw_progress();
     emu_hw_sync();
     irq_run();
-    if (virtual_clock)
+    if (virtual_clock) {
         virt_move(virt_now + VIRT_RELAX_NS);
-    else
+        emu_hw_sync();
+        irq_run();
+    } else {
         pause_briefly();
+    }
 }
 
 /*

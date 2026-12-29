@@ -78,6 +78,7 @@ int emu_led_sync(int clk, int dat);
 int emu_usb_inserted(void);
 int emu_usb_read(void *buf, uint32_t sector, unsigned int count);
 int emu_usb_write(const void *buf, uint32_t sector, unsigned int count);
+void emu_usb_latency_ns(uint64_t read_ns, uint64_t write_ns);
 
 /* Front-panel inputs, written by the user interface. */
 #define EMU_B_LEFT   1
@@ -102,6 +103,8 @@ int emu_timers_on_time(void);
 #define EMU_FDD_PH0   16 /* Apple2 stepper phases 0 to 3: 16, 32, 64, 128 */
 #define EMU_FDD_WRITE 256 /* Shugart write gate, or Apple2 write request */
 extern volatile unsigned int emu_in_fdd;
+/* Electrical level of WDATA, rather than an active-low logical flag. */
+extern volatile unsigned int emu_in_fdd_wdata;
 /* Counts the STEP pulses sent. */
 extern volatile unsigned int emu_in_step;
 /* The kind of controller on the other side of the cable, which decides what
@@ -145,6 +148,24 @@ int emu_hw_busy(void);
  * transfer on the I2C bus. */
 uint64_t emu_hw_due_ns(void);
 void emu_irq_vector(unsigned int nr);
+
+/* Floppy data timers and DMA (floppy_data.c). */
+void emu_floppy_data_init(void);
+void emu_floppy_input_sync(uint64_t now);
+int emu_fdd_queue_event(uint64_t time_ns, unsigned int mask, unsigned int level);
+unsigned int emu_fdd_queue_pending(void);
+void emu_fdd_clear_events(void);
+void emu_floppy_data_sync(uint64_t now);
+uint64_t emu_floppy_data_due_ns(void);
+void emu_floppy_data_describe(char *buf, unsigned int size);
+unsigned long emu_fdd_wdata_edges(void);
+unsigned long emu_fdd_wdata_missed(void);
+unsigned long emu_fdd_rdata_pulses(void);
+uint64_t emu_fdd_rdata_last_ns(void);
+int emu_fdd_rdata_level(void);
+int emu_fdd_wpr_level(void);
+/* Host-side output stream, enabled by the script's events command. */
+void emu_fdd_output_event(const char *name, uint64_t time_ns, int level);
 
 /* Facts about the emulated device, for the status pane (hw.c, stubs.c). */
 const char *emu_board_name(void);

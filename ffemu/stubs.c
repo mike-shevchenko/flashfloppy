@@ -1131,6 +1131,13 @@ unsigned int emu_arena_size(void)
  */
 
 static DSTATUS dstatus = STA_NOINIT;
+static uint64_t usb_read_delay_ns, usb_write_delay_ns;
+
+void emu_usb_latency_ns(uint64_t read_ns, uint64_t write_ns)
+{
+    usb_read_delay_ns = read_ns;
+    usb_write_delay_ns = write_ns;
+}
 
 void usbh_msc_init(void)
 {
@@ -1191,6 +1198,8 @@ static DRESULT usb_disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count)
     if (dstatus & STA_NOINIT)
         return RES_NOTRDY;
     emu_fw_progress();
+    if (usb_read_delay_ns != 0)
+        emu_idle_ns(usb_read_delay_ns);
     return usb_disk_io(emu_usb_read(buff, sector, count));
 }
 
@@ -1202,6 +1211,8 @@ static DRESULT usb_disk_write(
     if (dstatus & STA_NOINIT)
         return RES_NOTRDY;
     emu_fw_progress();
+    if (usb_write_delay_ns != 0)
+        emu_idle_ns(usb_write_delay_ns);
     return usb_disk_io(emu_usb_write(buff, sector, count));
 }
 

@@ -33,6 +33,15 @@ static const char * const action_name[KEY_ACT_nr] = {
 };
 
 static unsigned int log_printed;
+static bool output_events;
+
+void emu_fdd_output_event(const char *name, uint64_t time_ns, int level)
+{
+    if (!output_events)
+        return;
+    printf("event %s %llu %d\n", name, (unsigned long long)time_ns, level);
+    fflush(stdout);
+}
 
 /* When the current sleep ends, or zero. A reset by the firmware itself cuts
  * a sleep short: the rest of it is then slept after the power cycle. */
@@ -70,6 +79,21 @@ static void run_for(unsigned int ms)
     ui_poll();
 
     sleep_end = 0;
+}
+
+static void run_to(uint64_t target)
+{
+    if (!cpu_clock_virtual()) {
+        fprintf(stderr, "ffemu: run-to requires FFEMU_CLOCK=virtual\n");
+        return;
+    }
+    if (target < emu_time_ns()) {
+        fprintf(stderr, "ffemu: run-to cannot move time backwards\n");
+        return;
+    }
+    ui_poll();
+    cpu_run_until(target);
+    ui_poll();
 }
 
 static void park(void)
@@ -463,6 +487,8 @@ static void *script_thread(void *arg_sleep_ms)
 {
     char line[512], arg[64];
     unsigned int i, ms = (uintptr_t)arg_sleep_ms;
+    unsigned int mask, level, read_us, write_us;
+    unsigned long long target;
     int n;
 
     crash_name_thread("script");
@@ -475,6 +501,53 @@ static void *script_thread(void *arg_sleep_ms)
 
         if (sscanf(line, "sleep %u", &ms) == 1) {
             run_for(ms);
+        } else if (sscanf(line, "run-to %llu", &target) == 1) {
+            run_to((uint64_t)target);
+        } else if (sscanf(line, "fdd-event %llu %x %u",
+                          &target, &mask, &level) == 3) {
+            int rc;
+
+            if (level > 1) {
+                fprintf(stderr, "ffemu: WDATA level must be 0 or 1\n");
+                continue;
+            }
+            rc = emu_fdd_queue_event((uint64_t)target, mask, level);
+            if (rc == 1)
+                fprintf(stderr, "ffemu: floppy input queue is full\n");
+            else if (rc != 0)
+                fprintf(stderr, "ffemu: floppy input event is out of order\n");
+        } else if (sscanf(line, "fdd-set %x %u", &mask, &level) == 2) {
+            if (level > 1) {
+                fprintf(stderr, "ffemu: WDATA level must be 0 or 1\n");
+                continue;
+            }
+            emu_in_fdd = mask;
+            emu_in_fdd_wdata = level;
+            /* The firmware is parked at this virtual time. Update the pins now;
+             * pending handlers still run on its thread when it resumes. */
+            emu_hw_sync();
+        } else if (!strcmp(line, "fdd-clear")) {
+            emu_fdd_clear_events();
+        } else if (sscanf(line, "usb-latency %u %u", &read_us, &write_us) == 2) {
+            emu_usb_latency_ns(
+                (uint64_t)read_us * 1000, (uint64_t)write_us * 1000);
+        } else if (sscanf(line, "events %63s", arg) == 1) {
+            if (strcmp(arg, "on") && strcmp(arg, "off")) {
+                fprintf(stderr, "ffemu: events takes on or off\n");
+                continue;
+            }
+            output_events = !strcmp(arg, "on");
+            if (output_events) {
+                uint64_t now = emu_time_ns();
+                emu_fdd_output_event("rdata", now, emu_fdd_rdata_level());
+                emu_fdd_output_event("wpr", now, emu_fdd_wpr_level());
+            }
+        } else if (!strcmp(line, "floppy-data")) {
+            char state[256];
+
+            emu_floppy_data_describe(state, sizeof(state));
+            printf("floppy-data: time %llu ns, %s\n",
+                   (unsigned long long)emu_time_ns(), state);
         } else if ((sscanf(line, "wait %u %63s %n", &ms, arg, &n) == 2)
                    && (line[n] != '\0')
                    && (!strcmp(arg, "log") || !strcmp(arg, "display")
