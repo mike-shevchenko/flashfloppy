@@ -556,7 +556,7 @@ static void POLL_step(void *unused)
     IRQx_set_pending(FLOPPY_SOFTIRQ);
 
 out:
-    timer_set(&step_timer, step_timer.deadline + time_ms(1));
+    timer_set(&step_timer, step_timer.deadline + time_us(100));
 }
 
 #endif

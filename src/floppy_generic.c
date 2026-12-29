@@ -559,15 +559,13 @@ static bool_t dma_wr_handle(struct drive *drv)
         /* Align the bitcell consumer index for start of next write. */
         im->bufs.write_bc.cons = (write->bc_end + 31) & ~31;
 
-        /* Sync back to mass storage. */
-        F_sync(&im->fp);
-
         IRQ_global_disable();
         /* Consume the write from the pipeline buffer. */
         im->wr_cons++;
         /* If the buffer is empty then reset the write-bitcell ring and return 
          * to read operation. */
         if ((im->wr_cons == im->wr_prod) && (dma_wr->state != DMA_starting)) {
+            F_sync(&im->fp);
             im->bufs.write_bc.cons = im->bufs.write_bc.prod = 0;
             dma_wr->state = DMA_inactive;
         }

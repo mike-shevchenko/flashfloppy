@@ -24,6 +24,7 @@
 /* Empties the drive, a FAT16 volume, and resets the configuration to the
  * defaults of examples/FF.CFG, Apple2 mode off where it can be. */
 void drive_reset(void);
+extern unsigned int ft_disk_read_count;
 /* Adds a file of an 8.3 name to the root folder. */
 void drive_add(const char *name, const void *data, uint32_t len);
 /* The same, with long name @lfn, in UTF-8. */

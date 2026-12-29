@@ -198,6 +198,7 @@ struct apple2_image {
     uint16_t trk_len; /* bytes per track in the file */
     bool_t nic; /* streamed by the sector, as .nic blocks */
     bool_t dsk; /* sectors of 256 bytes, made into .nic blocks */
+    bool_t raw_valid; /* the DSK file track in read_data is current */
     const uint8_t *file_sec; /* the file's sector for each physical one */
     uint32_t addr_off[16], data_off[16];
     bool_t field_map_valid;

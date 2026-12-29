@@ -36,6 +36,12 @@ static int flush_fn(void *unused)
     return 0;
 }
 
+static int current_flush_fn(void *unused)
+{
+    lf_flush_current(&log_file);
+    return 0;
+}
+
 /* Empties the drive but for a file to mount it by, which @full follows
  * with one of every cluster left, mounts it and empties the ring. */
 static void log_reset(bool_t full)
@@ -63,6 +69,22 @@ TEST(logfile_flush_appends_ring)
     n = drive_get("FFLOG.TXT", buf, sizeof(buf) - 1);
     buf[n] = '\0';
     CHECK_STR(buf, "one 1\r\ntwo\r\n");
+}
+
+TEST(logfile_flush_current_appends_ring)
+{
+    char buf[64];
+    uint32_t n;
+
+    log_reset(FALSE);
+    CHECK(!lf_dirty());
+    lf_printk("current\n");
+    CHECK(lf_dirty());
+    CHECK_EQ(F_call_cancellable(current_flush_fn, NULL), FR_OK);
+    CHECK(!lf_dirty());
+    n = drive_get("FFLOG.TXT", buf, sizeof(buf) - 1);
+    buf[n] = '\0';
+    CHECK_STR(buf, "current\r\n");
 }
 
 TEST(logfile_flush_failing_leaves_logging_on)

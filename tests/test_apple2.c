@@ -5,9 +5,8 @@
  * write puts into them, and which of them a folder lists and mounts.
  *
  * The disks are made up here, never taken from real disks. The expected
- * streams come from an encoder in this file, written from the format, and
- * their CRC32s from the same made-up disks converted by apple2-disk-convert
- * of github.com/mike-shevchenko/retro-tools, an independent implementation.
+ * streams come from an encoder in this file, written from the format; their
+ * CRC32s guard against unintended changes to the expected streams.
  *
  * Written & released by Mike Shevchenko <mike.shevchenko@gmail.com>
  *
@@ -24,11 +23,11 @@
 #define TRAILER 128
 #define TRACK(t) ((t) << 2) /* the floppy code's track: half-track steps */
 
-/* CRC32s of the streams of the converter's made-up images. */
-#define CRC_MADE_UP 0x93d29fbb /* made-up.nic, 35 tracks */
-#define CRC_MADE_UP_40 0x55c6ae61 /* made-up-40.nic */
-#define CRC_PRODOS_DSK 0xd68b08d4 /* prodos-header.nic */
-#define CRC_PRODOS_DO 0x7fb71b88 /* prodos-header-as-do.nic */
+/* CRC32s of the expected streams. */
+#define CRC_MADE_UP 0x93d29fbb /* made-up.dsk, 35 tracks */
+#define CRC_MADE_UP_40 0x55c6ae61 /* made-up-40.dsk */
+#define CRC_PRODOS_DSK 0xd68b08d4 /* prodos-header.dsk */
+#define CRC_PRODOS_DO 0x7fb71b88 /* prodos-header-as-do.dsk */
 #define CRC_SPARE_PAIRS 0x1a706780 /* spare-pairs.nic */
 
 /* The file's sector that each physical sector holds. */
@@ -40,7 +39,7 @@ static const uint8_t prodos_order[16] = {
 };
 
 static uint8_t disk[40*DSK_TRK + TRAILER], file[40*16*NIC_REC];
-static uint8_t want[40*TRK_LEN], got[40*16*NIC_REC];
+static uint8_t want[40*TRK_LEN], dsk_stream[40*TRK_LEN], got[40*16*NIC_REC];
 static uint8_t nib62[64];
 
 /* The made-up disk in DOS 3.3 order: the sector of track t and DOS sector s
@@ -218,13 +217,39 @@ TEST(apple2_dsk_stream)
     CHECK_EQ(im->nr_sides, 1);
     stream_all(35);
     for (t = 0; t < 35; t++)
-        make_track(&want[t*TRK_LEN], disk, t, dos_order, 0);
-    CHECK_MEM(got, want, 35*TRK_LEN);
+        make_track(&dsk_stream[t*TRK_LEN], disk, t, dos_order, 0);
+    CHECK_MEM(got, dsk_stream, 35*TRK_LEN);
     CHECK_EQ(crc32(got, 35*TRK_LEN), CRC_MADE_UP);
     CHECK(!log_has(".DSK: ProDOS"));
 }
 
-/* .do and .po name their order: the same disk streams the same. */
+TEST(apple2_dsk_read_cache)
+{
+    unsigned int n;
+
+    make_nib62();
+    drive_reset();
+    set_apple2_mode(TRUE);
+    make_disk(disk, 35);
+    drive_add("MADEUP.DSK", disk, 35*DSK_TRK);
+    REQUIRE(image_mount("MADEUP.DSK") == FR_OK);
+
+    image_stream(TRACK(0), got, TRK_LEN);
+    CHECK(im->a2.raw_valid);
+    n = ft_disk_read_count;
+    image_stream(TRACK(0), got, TRK_LEN);
+    CHECK_EQ(ft_disk_read_count, n);
+
+    image_stream(TRACK(1), got, TRK_LEN);
+    CHECK(ft_disk_read_count > n);
+    make_track(want, disk, 0, dos_order, 0);
+    image_write(TRACK(0), 0, want, TRK_LEN*8);
+    CHECK(!im->a2.raw_valid);
+    n = ft_disk_read_count;
+    image_stream(TRACK(0), got, TRK_LEN);
+    CHECK(ft_disk_read_count > n);
+}
+
 TEST(apple2_do_po_stream)
 {
     drive_reset();
@@ -877,21 +902,24 @@ TEST(apple2_mid_track)
     drive_reset();
     set_apple2_mode(TRUE);
     make_disk(disk, 35);
-    for (t = 0; t < 35; t++)
+    for (t = 0; t < 35; t++) {
         make_track(&want[t*TRK_LEN], disk, t, dos_order, 0);
+        make_track(&dsk_stream[t*TRK_LEN], disk, t, dos_order, 0);
+    }
     drive_add(names[0], disk, 35*DSK_TRK);
     make_nic(file, 35);
     drive_add(names[1], file, 35*16*NIC_REC);
     drive_add(names[2], want, 35*TRK_LEN);
 
     for (i = 0; i < 3; i++) {
+        const uint8_t *tracks = i == 0 ? dsk_stream : want;
         REQUIRE(image_mount(names[i]) == FR_OK);
         for (j = 0; j < ARRAY_SIZE(starts); j++) {
             /* A seek between each two reads. */
             t = (j * 13 + i) % 35;
             s = image_stream_from(TRACK(t), starts[j], got, TRK_LEN*8);
             CHECK_EQ(s, starts[j]);
-            bits_rotate(turned, &want[t*TRK_LEN], TRK_LEN*8, s);
+            bits_rotate(turned, &tracks[t*TRK_LEN], TRK_LEN*8, s);
             if (!CHECK_MEM(got, turned, TRK_LEN))
                 ft_fail(__FILE__, __LINE__, "%s, track %u from bit %u",
                         names[i], t, s);
@@ -932,16 +960,21 @@ TEST(apple2_read_after_write)
          * writes a sector. */
         memset(&disk[5*DSK_TRK + dos_order[2]*256], 0x5a, 256);
         make_track(&want[5*TRK_LEN], disk, 5, dos_order, 0);
+        make_track(&dsk_stream[5*TRK_LEN], disk, 5, dos_order, 0);
         image_write(TRACK(5), (2*REC_LEN + 48) * 8,
                     &want[5*TRK_LEN + 2*REC_LEN + 48], (REC_LEN - 48) * 8);
 
-        s = image_stream_from(TRACK(5), 2*REC_LEN*8 + 900, got, TRK_LEN*8);
-        bits_rotate(turned, &want[5*TRK_LEN], TRK_LEN*8, s);
-        if (!CHECK_MEM(got, turned, TRK_LEN))
-            ft_fail(__FILE__, __LINE__, "%s from bit %u", names[i], s);
-        image_stream(TRACK(5), got, TRK_LEN);
-        if (!CHECK_MEM(got, &want[5*TRK_LEN], TRK_LEN))
-            ft_fail(__FILE__, __LINE__, "%s from the index", names[i]);
+        {
+            const uint8_t *expected = i == 0 ? &dsk_stream[5*TRK_LEN]
+                : &want[5*TRK_LEN];
+            s = image_stream_from(TRACK(5), 2*REC_LEN*8 + 900, got, TRK_LEN*8);
+            bits_rotate(turned, expected, TRK_LEN*8, s);
+            if (!CHECK_MEM(got, turned, TRK_LEN))
+                ft_fail(__FILE__, __LINE__, "%s from bit %u", names[i], s);
+            image_stream(TRACK(5), got, TRK_LEN);
+            if (!CHECK_MEM(got, expected, TRK_LEN))
+                ft_fail(__FILE__, __LINE__, "%s from the index", names[i]);
+        }
     }
 }
 

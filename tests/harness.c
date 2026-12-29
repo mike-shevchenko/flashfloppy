@@ -99,6 +99,7 @@ bool_t log_has(const char *s)
 
 static uint8_t drive[DRIVE_SECS * SECSZ] aligned(4);
 static unsigned int next_clus, nr_files;
+unsigned int ft_disk_read_count;
 static FATFS fatfs;
 static bool_t mounted;
 /* The sectors of another drive, mounted in place of the one in RAM. */
@@ -132,6 +133,7 @@ void drive_reset(void)
     mounted = FALSE;
     volume_cache_destroy();
     other_read = NULL;
+    ft_disk_read_count = 0;
 
     memset(drive, 0, DATA_START * SECSZ);
     memcpy(b, "\xeb\x3c\x90" "FFTEST  ", 11);
@@ -373,6 +375,7 @@ static DSTATUS drive_status(BYTE pdrv)
 static DRESULT drive_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count)
 {
     drive_read_count++;
+    ft_disk_read_count += count;
     if (other_read != NULL)
         return (pdrv || other_read(buff, sector, count)) ? RES_ERROR : RES_OK;
     if (pdrv || (sector + count > DRIVE_SECS))

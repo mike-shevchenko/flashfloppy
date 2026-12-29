@@ -151,6 +151,7 @@ const struct image_handler *a2dsk_open(struct image *im)
 static void nib_seek_track(struct image *im, uint16_t track)
 {
     im->a2.trk_off = (uint32_t)track * im->a2.trk_len;
+    im->a2.raw_valid = FALSE;
     im->cur_track = track;
     im->a2.field_map_valid = FALSE;
 }
@@ -237,7 +238,7 @@ static void nib_setup_track(
     struct image_buf *rd = &im->bufs.read_data;
     struct image_buf *bc = &im->bufs.read_bc;
     uint32_t start_ticks;
-    unsigned int blk = im->a2.nic ? NIC_BLK_DATA : 256;
+    unsigned int blk = im->a2.dsk ? NIC_BLK_DATA : 256;
 
     /* Half-track steps, one side. */
     track >>= 2;
@@ -332,12 +333,19 @@ static unsigned int dsk_value(const uint8_t *d, unsigned int i)
     }
 }
 
-/* Makes block @b, as a .nic image has it, of physical sector @sec of the
- * current track, whose data @trk holds. */
-static void dsk_make_block(struct image *im, uint8_t *b, const uint8_t *trk,
+static unsigned int dsk_sum(const uint8_t *d)
+{
+    unsigned int sum = 0;
+    unsigned int i;
+    for (i = 0; i < 256; i++)
+        sum += *d++;
+    return sum;
+}
+
+/* Makes a raw-bitcell record of physical sector @sec, whose data @d holds. */
+static void dsk_make_block(struct image *im, uint8_t *b, const uint8_t *d,
                            unsigned int sec)
 {
-    const uint8_t *d = &trk[im->a2.file_sec[sec] * 256];
     uint32_t addr = DSK_VOLUME | (im->cur_track << 8) | (sec << 16);
     uint8_t *p;
     unsigned int i, v, x;
@@ -366,21 +374,49 @@ static void dsk_make_block(struct image *im, uint8_t *b, const uint8_t *trk,
     memcpy(p, DSK_EPILOGUE, 3);
 }
 
+/* Makes the whole current track in @b, using @trk as a one-sector workspace. */
+static void dsk_make_track(struct image *im, uint8_t *b, uint8_t *trk)
+{
+    unsigned int file_sec, sec;
+
+    F_lseek(&im->fp, im->a2.trk_off);
+    for (file_sec = 0; file_sec < 16; file_sec++) {
+        F_read(&im->fp, trk, 256, NULL);
+        for (sec = 0; im->a2.file_sec[sec] != file_sec; sec++)
+            ;
+        if (im->cur_track == 0)
+            printk("DSK read 0[%02x]: %04x\n", sec, dsk_sum(trk));
+        dsk_make_block(im, &b[sec * NIC_BLK_DATA], trk, sec);
+    }
+}
+
+static void nic_make_track(struct image *im, uint8_t *b, uint8_t *trk)
+{
+    unsigned int sec;
+
+    for (sec = 0; sec < NIC_BLKS_PER_TRK; sec++) {
+        F_lseek(&im->fp, im->a2.trk_off + sec * NIC_BLK_LEN);
+        F_read(&im->fp, trk, NIC_BLK_LEN, NULL);
+        memcpy(b + sec * NIC_BLK_DATA, trk, NIC_BLK_DATA);
+    }
+}
+
 static bool_t nib_read_track(struct image *im)
 {
     struct image_buf *rd = &im->bufs.read_data;
     struct image_buf *bc = &im->bufs.read_bc;
     uint8_t *buf = rd->p;
     uint32_t bc_len, bc_space, bc_p, bc_c;
-    unsigned int nr, i, blk_data, blk_file;
+    unsigned int nr, blk_data, blk_file;
+    bool_t cached = im->a2.nic;
 
     if (im->a2.dsk) {
-        /* The blocks are made after the track's sectors. */
+        /* The track is made once, after a one-sector workspace. */
         blk_data = blk_file = NIC_BLK_DATA;
-        buf += DSK_TRK_LEN;
+        buf += 512;
     } else if (im->a2.nic) {
-        blk_data = NIC_BLK_DATA;
-        blk_file = NIC_BLK_LEN;
+        /* The whole track is unpacked once, then streamed as a .nib. */
+        blk_data = blk_file = 256;
     } else {
         blk_data = blk_file = 256;
     }
@@ -390,20 +426,30 @@ static bool_t nib_read_track(struct image *im)
         unsigned int sec = im->a2.trk_pos / blk_data;
         nr = min_t(unsigned int, 8, (TRK_LEN - im->a2.trk_pos) / blk_data);
         if (im->a2.dsk) {
-            /* The whole track, of which the blocks are made. */
-            F_lseek(&im->fp, im->a2.trk_off);
-            F_read(&im->fp, trk, DSK_TRK_LEN, NULL);
-            for (i = 0; i < nr; i++, sec++)
-                dsk_make_block(im, &buf[i * NIC_BLK_DATA], trk, sec);
+            /* Generate the whole track before it is streamed, then keep it
+             * across revolutions. */
+            if (!im->a2.raw_valid) {
+                dsk_make_track(im, buf, trk);
+                im->a2.raw_valid = TRUE;
+            }
+        } else if (im->a2.nic) {
+            if (!im->a2.raw_valid) {
+                nic_make_track(im, buf, trk + TRK_LEN);
+                im->a2.raw_valid = TRUE;
+            }
         } else {
             F_lseek(&im->fp, im->a2.trk_off + sec * blk_file);
             F_read(&im->fp, buf, nr * blk_file, NULL);
         }
-        rd->cons = 0;
-        rd->prod = nr;
-        im->a2.trk_pos += nr * blk_data;
-        if (im->a2.trk_pos >= TRK_LEN)
+        rd->cons = cached ? sec : 0;
+        rd->prod = cached ? TRK_LEN / blk_data : nr;
+        if (cached) {
             im->a2.trk_pos = 0;
+        } else {
+            im->a2.trk_pos += nr * blk_data;
+            if (im->a2.trk_pos >= TRK_LEN)
+                im->a2.trk_pos = 0;
+        }
     }
 
     /* Fill the raw-bitcell ring buffer. */
@@ -483,8 +529,13 @@ static void dsk_put_sector(struct image *im, uint8_t *buf, const uint8_t *nib,
     for (i = 0; i < 256; i++)
         buf[i] |= SWAP2(aux[i % 86] >> (2 * (i / 86)));
 
+    if (im->cur_track == 0)
+        printk("DSK write 0[%02x]: %04x\n", sec, dsk_sum(buf));
     F_lseek(&im->fp, im->a2.trk_off + im->a2.file_sec[sec] * 256);
     F_write(&im->fp, buf, 256, NULL);
+    dsk_make_block(im, (uint8_t *)im->bufs.read_data.p + 512 + sec * NIC_BLK_DATA,
+                   buf, sec);
+    im->a2.raw_valid = TRUE;
 }
 
 /* Shared field parsing for NIB and HFE. */
@@ -522,6 +573,8 @@ bool_t apple2_next_field(const uint8_t *nib, unsigned int nr,
 {
     unsigned int i = *index, cur = *sector;
 
+    if (!im->a2.dsk)
+        printk("NIC write: %u nibbles at %u\n", nr, pos);
     while (i + 3 <= nr) {
         if ((nib[i] != 0xd5) || (nib[i+1] != 0xaa)) {
             i++;
@@ -591,6 +644,8 @@ static void nic_put_nibbles(struct image *im, const uint8_t *nib,
         F_lseek(&im->fp, im->a2.trk_off + loaded * NIC_BLK_LEN);
         F_write(&im->fp, blk, NIC_BLK_LEN, NULL);
     }
+    if (!im->a2.dsk)
+        im->a2.raw_valid = FALSE;
 }
 
 static bool_t nib_write_track(struct image *im)
@@ -632,6 +687,10 @@ static bool_t nib_write_track(struct image *im)
     if (!flush)
         return FALSE;
 
+    if (im->a2.write.lost)
+        printk("*** Write overflow, %u kept\n", im->a2.write.nr);
+    printk("NIB flush dsk=%u nic=%u nr=%u pos=%u\n",
+           im->a2.dsk, im->a2.nic, im->a2.write.nr, im->a2.write.start / 8);
     if (im->a2.nic) {
         nic_put_nibbles(im, nib, im->a2.write.nr, im->a2.write.start / 8);
     } else if (im->a2.field_map_valid) {
